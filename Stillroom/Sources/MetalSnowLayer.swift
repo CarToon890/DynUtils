@@ -2,9 +2,9 @@ import AppKit
 import Metal
 import QuartzCore
 
-/// Prototype: draws the falling flakes and clumps on the GPU so the CPU does not repaint them.
+/// Draws the falling flakes and clumps on the GPU so the CPU does not repaint them.
 /// Positions still come from SnowSimulation; only the drawing moves here.
-/// Turn on with `defaults write local.stillroom.app stillroom.metalSnow -bool true`.
+/// Turn off with `defaults write local.stillroom.app stillroom.metalSnow -bool false`.
 final class MetalSnowLayer: CAMetalLayer {
     private struct Dot {
         var center: SIMD2<Float>

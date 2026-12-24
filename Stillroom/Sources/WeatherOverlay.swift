@@ -216,9 +216,9 @@ private final class ParticleView: NSView {
 
     private var snowing: Bool { style.effect == .snow || style.effect == .heavySnow }
 
-    // Prototype switch; nil keeps the CoreGraphics path.
+    // On by default; nil (switched off, or no Metal device) keeps the CoreGraphics path.
     private let metalSnow: MetalSnowLayer? = {
-        guard UserDefaults.standard.bool(forKey: "stillroom.metalSnow") else { return nil }
+        guard UserDefaults.standard.object(forKey: "stillroom.metalSnow") as? Bool ?? true else { return nil }
         let layer = MetalSnowLayer()
         return layer.isReady ? layer : nil
     }()
