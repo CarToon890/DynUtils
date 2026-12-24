@@ -7,6 +7,18 @@ struct DesktopEdge: Equatable {
     var id: Int = 0
     var isDock = false
 
+    // macOS does not report a window's corner radius; 16 pt suits a plain title bar.
+    static let cornerRadius: CGFloat = 16
+
+    /// How far the window's rounded corner sits below the flat top edge at `x`.
+    /// The floor and the Dock strip have no rounded corners.
+    func cornerDrop(at x: CGFloat) -> CGFloat {
+        guard id >= 0, !isDock else { return 0 }
+        let radius = min(Self.cornerRadius, (maxX - minX) / 2)
+        let inset = max(0, radius - min(x - minX, maxX - x))
+        return radius - (radius * radius - min(inset, radius) * min(inset, radius)).squareRoot()
+    }
+
     static func firstImpact(from origin: CGPoint, velocity: CGVector, before end: CGFloat,
                             edges: [Self]) -> CGFloat? {
         guard velocity.dy < 0 else { return nil }

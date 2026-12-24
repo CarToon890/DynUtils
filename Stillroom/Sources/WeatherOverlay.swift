@@ -640,7 +640,7 @@ private final class ParticleView: NSView {
         for patch in materials.puddles {
             guard let edge = materials.surfaces[patch.edgeID] else { continue }
             let x = edge.minX + (edge.maxX - edge.minX) * patch.offset
-            let y = edge.y + snow.depth(at: x, on: edge.id)
+            let y = edge.y - edge.cornerDrop(at: x) + snow.depth(at: x, on: edge.id)
             let width = 6 + patch.water * 15
             let region = CGRect(x: x - width / 2, y: y, width: width, height: 1.2 + patch.water * 1.3)
             context.saveGState()
@@ -652,7 +652,7 @@ private final class ParticleView: NSView {
         }
         for leaf in materials.litter where leaf.missing == 0 {
             let x = leaf.x
-            let y = leaf.edge.y + snow.depth(at: x, on: leaf.edge.id) + leaf.layer + 1.5
+            let y = leaf.edge.y - leaf.edge.cornerDrop(at: x) + snow.depth(at: x, on: leaf.edge.id) + leaf.layer + 1.5
             context.saveGState()
             omitForeground(on: leaf.edge.id, in: CGRect(x: x - 18, y: y - 12, width: 36, height: 26), context: context)
             drawFoliage(leaf.particle, at: CGPoint(x: x, y: y), wet: leaf.wetness, in: context)
@@ -711,8 +711,9 @@ private final class ParticleView: NSView {
             let base = bank.edge.y
             let maxDepth = bank.depths.max() ?? 0
             guard maxDepth >= 0.45 else { continue }
-            let band = CGRect(x: bank.edge.minX - 1, y: base - 1,
-                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + 2)
+            let dip = bank.edge.cornerDrop(at: bank.edge.minX)
+            let band = CGRect(x: bank.edge.minX - 1, y: base - dip - 1,
+                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + dip + 2)
                 .intersection(bounds)
             guard !band.isNull, !band.isEmpty else { continue }
 
@@ -743,16 +744,50 @@ private final class ParticleView: NSView {
                     previous = point
                 }
 
-                context.addPath(contour)
+                // Piles that reach a window corner bend down with it; the underside follows too.
+                let corner = min(DesktopEdge.cornerRadius, (bank.edge.maxX - bank.edge.minX) / 2)
+                let bends = bank.edge.cornerDrop(at: bank.edge.minX) > 0
+                    && (left < bank.edge.minX + corner || right > bank.edge.maxX - corner)
+                let top = bends ? Self.bend(contour, along: bank.edge) : contour
+
+                context.addPath(top)
+                if bends {
+                    for x in stride(from: right, to: left, by: -2) {
+                        context.addLine(to: CGPoint(x: x, y: base - bank.edge.cornerDrop(at: x)))
+                    }
+                    context.addLine(to: CGPoint(x: left, y: base - bank.edge.cornerDrop(at: left)))
+                }
                 context.closePath()
                 context.setFillColor(Self.bankBodyColor)
                 context.fillPath()
-                context.addPath(contour)
+                context.addPath(top)
                 context.setStrokeColor(Self.bankRimColor)
                 context.setLineWidth(0.85)
                 context.strokePath()
             }
         }
+    }
+
+    // Flattens the outline into short segments and lowers each point by the corner under it.
+    private static func bend(_ path: CGPath, along edge: DesktopEdge) -> CGPath {
+        let bent = CGMutablePath()
+        var last = CGPoint.zero
+        path.flattened(threshold: 0.25).applyWithBlock { element in
+            guard element.pointee.type == .moveToPoint || element.pointee.type == .addLineToPoint else { return }
+            let next = element.pointee.points[0]
+            if element.pointee.type == .moveToPoint {
+                bent.move(to: CGPoint(x: next.x, y: next.y - edge.cornerDrop(at: next.x)))
+            } else {
+                let steps = max(1, Int(ceil(abs(next.x - last.x) / 2)))
+                for step in 1...steps {
+                    let t = CGFloat(step) / CGFloat(steps)
+                    let x = last.x + (next.x - last.x) * t
+                    bent.addLine(to: CGPoint(x: x, y: last.y + (next.y - last.y) * t - edge.cornerDrop(at: x)))
+                }
+            }
+            last = next
+        }
+        return bent
     }
 
     private func drawFallingSnow(in context: CGContext) {

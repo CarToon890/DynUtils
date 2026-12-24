@@ -36,7 +36,18 @@ struct SnowSimulationTests {
         rainSplashesAndRunsOffToLowerSurfaces()
         batterySaverDefaultsOffAndPersists()
         dockLedgeComesFromReservedScreenSpace()
-        print("Passed 30 weather, snow, crafting, and decoration regression checks")
+        windowLedgesFollowRoundedCorners()
+        print("Passed 31 weather, snow, crafting, and decoration regression checks")
+    }
+
+    private static func windowLedgesFollowRoundedCorners() {
+        let window = DesktopEdge(minX: 40, maxX: 240, y: 100, id: 7)
+        let radius = DesktopEdge.cornerRadius
+        precondition(window.cornerDrop(at: 40) == radius && window.cornerDrop(at: 240) == radius)
+        precondition(window.cornerDrop(at: 40 + radius) == 0 && window.cornerDrop(at: 140) == 0)
+        precondition(window.cornerDrop(at: 44) > window.cornerDrop(at: 48))
+        precondition(DesktopEdge(minX: 0, maxX: 240, y: 0, id: -1).cornerDrop(at: 0) == 0)
+        precondition(DesktopEdge(minX: 0, maxX: 240, y: 72, id: -2, isDock: true).cornerDrop(at: 0) == 0)
     }
 
     private static func dockLedgeComesFromReservedScreenSpace() {
