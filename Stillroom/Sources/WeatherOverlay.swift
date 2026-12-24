@@ -273,7 +273,11 @@ private final class ParticleView: NSView {
             foregroundWindows = snapshot.foreground
             coveredLedges = snapshot.coveredLedges
             snowWalls = snapshot.snowWalls
-            nextEdgeSample = now + (tracksSnowSurfaces && now < followWindowsUntil ? 1.0 / 30 - 0.002 : 0.06)
+            // Listing windows is a costly call to the WindowServer, so poll about 5 times a second
+            // while they sit still and 30 while they move or the mouse is down.
+            // Keep the idle gap under the 0.25 s limit in SnowBank.observeMotion, or the first
+            // movement after a pause would not push the snow.
+            nextEdgeSample = now + (tracksSnowSurfaces && now < followWindowsUntil ? 1.0 / 30 - 0.002 : 0.2)
         }
 
         if style.effect != .off, let frame = window?.frame, bounds.width > 0, bounds.height > 0 {
