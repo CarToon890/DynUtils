@@ -37,7 +37,18 @@ struct SnowSimulationTests {
         batterySaverDefaultsOffAndPersists()
         dockLedgeComesFromReservedScreenSpace()
         windowLedgesFollowRoundedCorners()
-        print("Passed 31 weather, snow, crafting, and decoration regression checks")
+        flakesLandOnTheRoundedCorner()
+        print("Passed 32 weather, snow, crafting, and decoration regression checks")
+    }
+
+    private static func flakesLandOnTheRoundedCorner() {
+        let bank = SnowBank(edge: DesktopEdge(minX: 40, maxX: 240, y: 100, id: 7))
+        func landing(_ x: CGFloat) -> CGFloat {
+            120 - 40 * bank.impact(from: CGPoint(x: x, y: 120), to: CGPoint(x: x, y: 80))!
+        }
+        precondition(abs(landing(140) - 100) < 0.01)
+        let atCorner = 100 - bank.edge.cornerDrop(at: 44)
+        precondition(atCorner < 95 && abs(landing(44) - atCorner) < 0.01)
     }
 
     private static func windowLedgesFollowRoundedCorners() {
