@@ -7,7 +7,7 @@ struct SnowCraft {
     }
 
 
-    struct Ball {
+    struct Ball: Equatable {
         let center: CGPoint
         let radius: CGFloat
         var rotation: CGFloat = 0

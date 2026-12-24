@@ -223,6 +223,9 @@ private final class ParticleView: NSView {
         return layer.isReady ? layer : nil
     }()
     private var lastCanvasDraw: TimeInterval = 0
+    private var drawnBalls: [SnowCraft.Ball] = []
+    private var lastPointer = CGPoint.zero
+    private var handledUntil: TimeInterval = 0
 
     init(frame: NSRect, style: WeatherOverlay.Style, onSnowman: @escaping (WeatherOverlay.SnowmanUpdate) -> Void) {
         self.style = style
@@ -346,9 +349,23 @@ private final class ParticleView: NSView {
                            scale: window?.backingScaleFactor ?? 2)
         }
         // With the flakes on the GPU, the rest of the canvas is snow banks, which change slowly.
-        // Repaint it at 10 Hz unless something on it is moving quickly.
+        // Repaint it at 10 Hz unless something on it is moving quickly: windows, balls, or
+        // snow under a moving pointer (which pushes it without any button held).
+        let mouse = NSEvent.mouseLocation
+        if mouse != lastPointer, let origin = window?.frame.origin {
+            let point = CGPoint(x: mouse.x - origin.x, y: mouse.y - origin.y)
+            if snow.banks.contains(where: {
+                point.x >= $0.edge.minX - 40 && point.x <= $0.edge.maxX + 40
+                    && point.y >= $0.edge.y - 40 && point.y <= $0.edge.y + 100
+            }) { handledUntil = now + 0.4 }
+        }
+        lastPointer = mouse
+        if craft.visibleBalls != drawnBalls {
+            drawnBalls = craft.visibleBalls
+            handledUntil = now + 0.4
+        }
         let busy = !snowing || style.visit != nil || style.props.contains(.snowman) || now < followWindowsUntil
-            || NSEvent.pressedMouseButtons & 1 != 0
+            || now < handledUntil || NSEvent.pressedMouseButtons & 1 != 0
         if busy || now - lastCanvasDraw >= 0.1 {
             lastCanvasDraw = now
             needsDisplay = true
