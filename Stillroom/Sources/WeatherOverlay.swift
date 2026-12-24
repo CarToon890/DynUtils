@@ -216,11 +216,23 @@ private final class ParticleView: NSView {
 
     private var snowing: Bool { style.effect == .snow || style.effect == .heavySnow }
 
+    // Prototype switch; nil keeps the CoreGraphics path.
+    private let metalSnow: MetalSnowLayer? = {
+        guard UserDefaults.standard.bool(forKey: "stillroom.metalSnow") else { return nil }
+        let layer = MetalSnowLayer()
+        return layer.isReady ? layer : nil
+    }()
+    private var lastCanvasDraw: TimeInterval = 0
+
     init(frame: NSRect, style: WeatherOverlay.Style, onSnowman: @escaping (WeatherOverlay.SnowmanUpdate) -> Void) {
         self.style = style
         self.onSnowman = onSnowman
         super.init(frame: frame)
         materials.select(style.effect)
+        if let metalSnow {
+            wantsLayer = true
+            layer?.addSublayer(metalSnow)
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -323,7 +335,24 @@ private final class ParticleView: NSView {
                               wind: CGFloat(style.wind), pointer: pressing ? nil : pointer, snow: &snow)
             if let snowmanUpdate { onSnowman(snowmanUpdate) }
         }
-        needsDisplay = true
+        guard let metalSnow else {
+            needsDisplay = true
+            return
+        }
+        metalSnow.isHidden = !snowing
+        if snowing {
+            metalSnow.frame = bounds
+            metalSnow.draw(flakes: snow.flakes, clumps: snow.clumps, size: bounds.size,
+                           scale: window?.backingScaleFactor ?? 2)
+        }
+        // With the flakes on the GPU, the rest of the canvas is snow banks, which change slowly.
+        // Repaint it at 10 Hz unless something on it is moving quickly.
+        let busy = !snowing || style.visit != nil || style.props.contains(.snowman) || now < followWindowsUntil
+            || NSEvent.pressedMouseButtons & 1 != 0
+        if busy || now - lastCanvasDraw >= 0.1 {
+            lastCanvasDraw = now
+            needsDisplay = true
+        }
     }
 
     private func advanceSnowman(dt: CGFloat, pointer: CGPoint?) -> WeatherOverlay.SnowmanUpdate? {
@@ -394,7 +423,7 @@ private final class ParticleView: NSView {
             drawVisit(visit, in: context)
         }
         guard style.effect != .off else { return }
-        drawFallingSnow(in: context)
+        if metalSnow == nil { drawFallingSnow(in: context) }
         drawWeatherMaterials(in: context)
         switch style.effect {
         case .mist: drawMist(in: context)
