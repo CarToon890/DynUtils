@@ -7,16 +7,25 @@ struct DesktopEdge: Equatable {
     var id: Int = 0
     var isDock = false
 
-    // macOS does not report a window's corner radius; 16 pt suits a plain title bar.
-    static let cornerRadius: CGFloat = 16
+    var dockRadius: CGFloat = 0
 
-    /// How far the window's rounded corner sits below the flat top edge at `x`.
-    /// The floor and the Dock strip have no rounded corners.
+    // macOS does not report a window's corner radius. These were measured on macOS 27, where the
+    // corner is a continuous curve, flatter than a circle. Earlier releases use a small circle.
+    static let cornerRadius: CGFloat = { if #available(macOS 26, *) { 24 } else { 10 } }()
+    private static let cornerExponent: CGFloat = { if #available(macOS 26, *) { 3 } else { 2 } }()
+
+    /// Zero for the floor and for a Dock strip whose real ends are unknown.
+    var radius: CGFloat {
+        min(isDock ? dockRadius : id >= 0 ? Self.cornerRadius : 0, (maxX - minX) / 2)
+    }
+
+    /// How far the rounded corner sits below the flat top edge at `x`.
     func cornerDrop(at x: CGFloat) -> CGFloat {
-        guard id >= 0, !isDock else { return 0 }
-        let radius = min(Self.cornerRadius, (maxX - minX) / 2)
-        let inset = max(0, radius - min(x - minX, maxX - x))
-        return radius - (radius * radius - min(inset, radius) * min(inset, radius)).squareRoot()
+        let radius = radius
+        let inset = min(radius, max(0, radius - min(x - minX, maxX - x)))
+        guard inset > 0 else { return 0 }
+        let n = Self.cornerExponent
+        return radius - pow(pow(radius, n) - pow(inset, n), 1 / n)
     }
 
     static func firstImpact(from origin: CGPoint, velocity: CGVector, before end: CGFloat,
@@ -109,8 +118,10 @@ struct DesktopWindowSnapshot {
                 snowWalls.append(DesktopSnowWall(windowID: surface.id, bounds: local, foreground: overlapping))
             }
             if edges.count < 24, local.maxY > 0, local.maxY < frame.height {
+                // The Dock's corners grow with its thickness (about 28 pt on a 74 pt strip).
+                let dockRadius = surface.isDock && !surface.spansSide ? min(local.width, local.height) * 0.38 : 0
                 edges.append(DesktopEdge(minX: local.minX, maxX: local.maxX, y: local.maxY,
-                                         id: surface.id, isDock: surface.isDock))
+                                         id: surface.id, isDock: surface.isDock, dockRadius: dockRadius))
                 foreground[surface.id] = overlapping
             }
             earlier.append(local)
@@ -144,16 +155,26 @@ enum DesktopWindowSampler {
 
     private static var lastDockRead = -Double.infinity
     private static var dockList: CGRect?
+    private static var dockActiveUntil = -Double.infinity
+
+    /// True while the Dock may be changing size: the pointer is on it, or it was a moment ago and
+    /// is still shrinking back, or its length just changed.
+    static func dockActive(at now: TimeInterval) -> Bool {
+        if pointerNearDock() { dockActiveUntil = now + 0.8 }
+        return now < dockActiveUntil
+    }
 
     static func snapshot(in frame: CGRect, at now: TimeInterval) -> DesktopWindowSnapshot {
         // Multiple display overlays share the same WindowServer read within a tick.
-        if now - lastCapture >= 1.0 / 60 {
+        if now - lastCapture >= 1.0 / 60 - 0.002 {
             lastCapture = now
             // Each read is a call into another process. The Dock changes rarely, except while
-            // magnification follows a pointer over it, so read faster only then.
-            if now - lastDockRead >= (pointerNearDock() ? 1.0 / 30 : 0.5) {
+            // magnification follows a pointer over it, so read every frame only then.
+            if now - lastDockRead >= (dockActive(at: now) ? 1.0 / 60 - 0.002 : 0.2) {
                 lastDockRead = now
-                dockList = readDockList()
+                let list = readDockList()
+                if list != dockList { dockActiveUntil = now + 0.8 }
+                dockList = list
             }
             surfaces = capture().map { dockSurfaces() + $0 } ?? surfaces
         }

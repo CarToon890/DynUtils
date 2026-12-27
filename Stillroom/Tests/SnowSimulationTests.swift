@@ -59,6 +59,8 @@ struct SnowSimulationTests {
         precondition(window.cornerDrop(at: 44) > window.cornerDrop(at: 48))
         precondition(DesktopEdge(minX: 0, maxX: 240, y: 0, id: -1).cornerDrop(at: 0) == 0)
         precondition(DesktopEdge(minX: 0, maxX: 240, y: 72, id: -2, isDock: true).cornerDrop(at: 0) == 0)
+        let dock = DesktopEdge(minX: 0, maxX: 240, y: 72, id: -2, isDock: true, dockRadius: 28)
+        precondition(dock.cornerDrop(at: 0) == 28 && dock.cornerDrop(at: 240) == 28 && dock.cornerDrop(at: 120) == 0)
     }
 
     private static func dockLedgeComesFromReservedScreenSpace() {

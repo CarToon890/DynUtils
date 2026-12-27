@@ -277,7 +277,10 @@ private final class ParticleView: NSView {
         let buttonDown = tracksSnowSurfaces && NSEvent.pressedMouseButtons & 1 != 0
         if buttonDown { followWindowsUntil = now + 0.18 }
         var sampledAt: TimeInterval?
-        if let window, now >= nextEdgeSample || (buttonDown && now - lastEdgeSample >= 1.0 / 30 - 0.002),
+        // A magnified Dock animates every frame. Not while dragging: repeated reads of a moving
+        // window would read as jolts to its snow.
+        let dockMoving = tracksSnowSurfaces && !buttonDown && DesktopWindowSampler.dockActive(at: now)
+        if let window, now >= nextEdgeSample || dockMoving || (buttonDown && now - lastEdgeSample >= 1.0 / 30 - 0.002),
            tracksSnowSurfaces || [.rain, .sakura, .starfall].contains(style.effect)
                 || (style.visit != nil && style.visit?.visitor == nil) {
             let snapshot = DesktopWindowSampler.snapshot(in: window.frame, at: now)
@@ -745,7 +748,7 @@ private final class ParticleView: NSView {
                 }
 
                 // Piles that reach a window corner bend down with it; the underside follows too.
-                let corner = min(DesktopEdge.cornerRadius, (bank.edge.maxX - bank.edge.minX) / 2)
+                let corner = bank.edge.radius
                 let bends = bank.edge.cornerDrop(at: bank.edge.minX) > 0
                     && (left < bank.edge.minX + corner || right > bank.edge.maxX - corner)
                 let top = bends ? Self.bend(contour, along: bank.edge) : contour
