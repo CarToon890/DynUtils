@@ -84,6 +84,12 @@ final class WeatherOverlay: NSObject {
         aboveWindows ? .floating : NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)) + 1)
     }
 
+    /// Hides the overlay and stops drawing, but keeps its snow. `update` shows it again.
+    func suspend() {
+        renderer.stop()
+        window.orderOut(nil)
+    }
+
     func close() {
         NotificationCenter.default.removeObserver(self)
         renderer.stop()
