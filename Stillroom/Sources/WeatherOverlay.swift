@@ -228,7 +228,11 @@ private final class ParticleView: NSView {
         let layer = MetalSnowLayer()
         return layer.isReady ? layer : nil
     }()
-    private var lastCanvasDraw: TimeInterval = 0
+    private var lastCanvasCheck: TimeInterval = 0
+    // What the canvas shows now, to skip repaints that would not change it.
+    private var drawnBanks: [(edge: DesktopEdge, contour: [CGFloat])] = []
+    private var drawnForeground: [Int: [CGRect]] = [:]
+    private var drewMaterials = false
     private var drawnBalls: [SnowCraft.Ball] = []
     private var lastPointer = CGPoint.zero
     private var handledUntil: TimeInterval = 0
@@ -365,7 +369,7 @@ private final class ParticleView: NSView {
                            scale: window?.backingScaleFactor ?? 2)
         }
         // With the flakes on the GPU, the rest of the canvas is snow banks, which change slowly.
-        // Repaint it at 10 Hz unless something on it is moving quickly: windows, balls, or
+        // Look for changes to it 3 times a second unless something on it is moving quickly: windows, balls, or
         // snow under a moving pointer (which pushes it without any button held).
         let mouse = NSEvent.mouseLocation
         if mouse != lastPointer, let origin = window?.frame.origin {
@@ -382,10 +386,18 @@ private final class ParticleView: NSView {
         }
         let busy = !snowing || style.visit != nil || style.props.contains(.snowman) || now < followWindowsUntil
             || now < handledUntil || NSEvent.pressedMouseButtons & 1 != 0
-        if busy || now - lastCanvasDraw >= 0.1 {
-            lastCanvasDraw = now
-            needsDisplay = true
+        if busy || now - lastCanvasCheck >= 0.3 {
+            lastCanvasCheck = now
+            if busy || canvasIsStale { needsDisplay = true }
         }
+    }
+
+    private var canvasIsStale: Bool {
+        drewMaterials || !materials.isEmpty || drawnForeground != foregroundWindows
+            || drawnBanks.count != snow.banks.count
+            || zip(snow.banks, drawnBanks).contains {
+                $0.edge != $1.edge || SnowBank.looksDifferent($0.contour, from: $1.contour)
+            }
     }
 
     private func advanceSnowman(dt: CGFloat, pointer: CGPoint?) -> WeatherOverlay.SnowmanUpdate? {
@@ -722,9 +734,12 @@ private final class ParticleView: NSView {
     }
 
     private func drawSnowBanks(in context: CGContext) {
-        for bank in snow.banks {
+        drawnBanks = snow.banks.map { ($0.edge, $0.contour) }
+        drawnForeground = foregroundWindows
+        drewMaterials = !materials.isEmpty
+        for (bank, drawn) in zip(snow.banks, drawnBanks) {
             let base = bank.edge.y
-            let depths = bank.contour
+            let depths = drawn.contour
             let maxDepth = depths.max() ?? 0
             guard maxDepth >= 0.45 else { continue }
             let dip = bank.edge.cornerDrop(at: bank.edge.minX)

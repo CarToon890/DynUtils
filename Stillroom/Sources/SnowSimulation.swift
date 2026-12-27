@@ -105,6 +105,11 @@ struct SnowBank {
         return smooth
     }
 
+    /// True when `contour` would look different from the outline last drawn. Half a pixel on a Retina display does not show.
+    static func looksDifferent(_ contour: [CGFloat], from drawn: [CGFloat]) -> Bool {
+        contour.count != drawn.count || zip(contour, drawn).contains { abs($0 - $1) >= 0.25 }
+    }
+
     mutating func melt(_ amount: CGFloat, near x: CGFloat? = nil) {
         if let x {
             let index = min(depths.count - 1, max(0, Int((x - edge.minX) / spacing)))
