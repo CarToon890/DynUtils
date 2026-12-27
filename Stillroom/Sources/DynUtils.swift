@@ -159,6 +159,12 @@ private struct Studio: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(session.displays.isEmpty && target == nil)
             }
+            if session.displays.contains(where: { $0.usesSystemDefault && !session.restoredAsStill.contains($0.id) && (target == nil || $0.id == target) }) {
+                Label("You’re using the macOS default wallpaper. DynUtils can only restore it as a still image. To get the original back, choose it again in System Settings.",
+                      systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(alignment: .top) {
                 Picker("Resolution", selection: Binding(
                     get: { session.prefs.resolution[scene.id] ?? .auto },
@@ -200,8 +206,14 @@ private struct Studio: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(display.name).font(.headline)
-                        Text(session.results[display.id] ?? displayWallpaper(display))
-                            .foregroundStyle(.secondary)
+                        if session.restoredAsStill.contains(display.id) {
+                            Text("Restored as a still image. Choose the macOS default again in System Settings to get the original back.")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(session.results[display.id] ?? displayWallpaper(display))
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     if session.failedDisplays.contains(display.id) {
@@ -209,6 +221,10 @@ private struct Studio: View {
                             let pending = Wallpaper.catalog.first { $0.id == session.prefs.desired[display.id] }
                             session.apply(pending ?? scene, to: display.id)
                         }
+                    }
+                    if session.restoredAsStill.contains(display.id),
+                       let settings = URL(string: "x-apple.systempreferences:com.apple.Wallpaper-Settings.extension") {
+                        Button("Open Wallpaper Settings…") { NSWorkspace.shared.open(settings) }
                     }
                     if session.canRestore(display) {
                         Button("Restore previous") { session.restore(display.id) }

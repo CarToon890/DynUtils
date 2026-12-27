@@ -21,6 +21,8 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
         let id: String
         let name: String
         let appliedWallpaper: String?
+        // The macOS default wallpaper can only be put back as a still image.
+        let usesSystemDefault: Bool
     }
 
     private enum Pause: Hashable { case lock, sleeping, inactive }
@@ -34,6 +36,8 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     @Published private(set) var displays: [Display] = []
     @Published private(set) var results: [String: String] = [:]
     @Published private(set) var failedDisplays: Set<String> = []
+    /// Displays whose macOS default wallpaper came back as a still image.
+    @Published private(set) var restoredAsStill: Set<String> = []
     @Published private(set) var weatherStatus = "Off"
     @Published private(set) var loginStatus = SMAppService.mainApp.status
     @Published private(set) var loginError: String?
@@ -216,11 +220,12 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             prefs.originalWallpapers?[display] = nil
             prefs.rule = .manual
             prefs.desired[display] = nil
-            results[display] = original.isSystemDefault
-                ? "Restored as a still image. To use the macOS default itself, choose it in System Settings → Wallpaper."
-                : "Restored previous wallpaper."
+            results[display] = "Restored previous wallpaper."
             failedDisplays.remove(display)
             readDisplays()
+            // After the read: macOS takes a moment to report the new picture, and a stale answer
+            // would clear this at once.
+            if original.isSystemDefault { restoredAsStill.insert(display) }
         } catch {
             results[display] = "Couldn’t restore \(applied): \(error.localizedDescription)"
         }
@@ -409,12 +414,21 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     private func readDisplays() {
         let previouslyApplied = Set(displays.filter { $0.appliedWallpaper != nil }.map(\.id))
         displays = NSScreen.screens.map { screen in
-            let applied = workspace.desktopImageURL(for: screen).flatMap(wallpaperID(for:))
+            let url = workspace.desktopImageURL(for: screen)
+            let applied = url.flatMap(wallpaperID(for:))
             let id = screen.displayKey
+            // macOS reports options for a picture set by an app, and none for its own default.
+            let isDefault = url.map(OriginalWallpaper.isSystemDefault) == true
+            let isStill = isDefault && workspace.desktopImageOptions(for: screen)?.isEmpty == false
+            if !isStill, restoredAsStill.contains(id) {
+                restoredAsStill.remove(id)
+                if applied == nil { results[id] = nil }
+            }
             if applied == nil, previouslyApplied.contains(id), results[id]?.hasPrefix("Applied ") == true {
                 results[id] = nil
             }
-            return Display(id: id, name: screen.localizedName, appliedWallpaper: applied)
+            return Display(id: id, name: screen.localizedName, appliedWallpaper: applied,
+                           usesSystemDefault: isDefault && !isStill)
         }
     }
 

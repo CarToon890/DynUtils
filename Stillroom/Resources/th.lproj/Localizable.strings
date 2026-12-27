@@ -115,3 +115,7 @@
 "Remove decoration" = "ลบของตกแต่ง";
 "Snow spans the full width beside the Dock. Allow Accessibility to match the Dock's width." = "หิมะจะเกาะเต็มความกว้างรวมข้าง Dock อนุญาต Accessibility เพื่อให้พอดีกับความกว้างของ Dock";
 "Allow Accessibility…" = "อนุญาต Accessibility…";
+
+"You’re using the macOS default wallpaper. DynUtils can only restore it as a still image. To get the original back, choose it again in System Settings." = "คุณใช้ภาพพื้นหลังเริ่มต้นของ macOS อยู่ DynUtils คืนให้ได้เป็นภาพนิ่งเท่านั้น ถ้าต้องการแบบเดิม ให้เลือกใหม่ใน System Settings";
+"Restored as a still image. Choose the macOS default again in System Settings to get the original back." = "คืนเป็นภาพนิ่งแล้ว ถ้าต้องการแบบเดิม ให้เลือกภาพเริ่มต้นของ macOS ใหม่ใน System Settings";
+"Open Wallpaper Settings…" = "เปิดการตั้งค่าภาพพื้นหลัง…";

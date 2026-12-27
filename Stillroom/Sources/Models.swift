@@ -83,6 +83,8 @@ struct OriginalWallpaper: Codable, Equatable {
     // macOS reports this file for its default wallpaper, which apps can only set back as a still image.
     private static let systemDefault = "/System/Library/CoreServices/DefaultDesktop.heic"
 
+    static func isSystemDefault(_ url: URL) -> Bool { url.path == systemDefault }
+
     let url: URL
     private var scaling: UInt?
     private var clipping: Bool?
@@ -97,7 +99,7 @@ struct OriginalWallpaper: Codable, Equatable {
         }
     }
 
-    var isSystemDefault: Bool { url.path == Self.systemDefault }
+    var isSystemDefault: Bool { Self.isSystemDefault(url) }
 
     var options: [NSWorkspace.DesktopImageOptionKey: Any] {
         var options: [NSWorkspace.DesktopImageOptionKey: Any] = [:]
