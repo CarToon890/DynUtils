@@ -262,7 +262,7 @@ private final class ParticleView: NSView {
         frameLink = nil
         snow.resetPointer()
         snowman?.resetPointer()
-        craft = SnowCraft()
+        craft.suspend()
     }
 
     @objc private func redraw(_ link: CADisplayLink) {

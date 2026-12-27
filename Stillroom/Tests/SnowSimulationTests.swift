@@ -42,7 +42,8 @@ struct SnowSimulationTests {
         flakesFallSlowlyWithDepth()
         sweepingClearsThePathAndThrowsClumps()
         screenSaverEndsOnlyAfterNewInput()
-        print("Passed 37 weather, snow, crafting, and decoration regression checks")
+        interruptionKeepsCraftedBalls()
+        print("Passed 38 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -697,6 +698,39 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func interruptionKeepsCraftedBalls() {
+        let ledge = DesktopEdge(minX: 0, maxX: 600, y: 100, id: 1)
+        var banks = [SnowBank(edge: ledge)]
+        for x in stride(from: 3.0, to: 600, by: 7) { banks[0].deposit(70, at: x) }
+        let size = CGSize(width: 600, height: 400)
+        var craft = SnowCraft()
+        func frame(_ point: CGPoint?, pressed: Bool) {
+            _ = craft.update(size: size, pointer: point, pressed: pressed, dt: 1.0 / 60, banks: &banks)
+        }
+        func roll(from start: CGFloat, release: Bool) {
+            frame(CGPoint(x: start, y: 108), pressed: false)
+            for step in 0...20 { frame(CGPoint(x: start + CGFloat(step) * 5, y: 108), pressed: true) }
+            if release { frame(CGPoint(x: start + 100, y: 108), pressed: false) }
+        }
+        roll(from: 60, release: true)
+        for _ in 0..<60 { frame(nil, pressed: false) }
+        let placed = craft.visibleBalls
+        precondition(placed.count == 1)
+
+        // Interrupted with nothing in hand: the pointer returning elsewhere must not move the ball.
+        craft.suspend()
+        frame(CGPoint(x: 400, y: 300), pressed: false)
+        frame(CGPoint(x: 400, y: 300), pressed: false)
+        precondition(craft.visibleBalls == placed)
+
+        // Interrupted while holding a second ball: it stays near where it was held, not at the new pointer.
+        roll(from: 300, release: false)
+        precondition(craft.visibleBalls.count == 2)
+        craft.suspend()
+        for _ in 0..<60 { frame(CGPoint(x: 560, y: 300), pressed: false) }
+        precondition(craft.visibleBalls.count == 2 && craft.visibleBalls.contains { abs($0.center.x - 400) < 30 })
     }
 
     private static func screenSaverEndsOnlyAfterNewInput() {

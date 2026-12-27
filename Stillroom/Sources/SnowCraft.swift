@@ -169,9 +169,20 @@ struct SnowCraft {
 
     // A drag already in progress when entering this display must not start a second ball.
     private var readyForPress = false
+    private var interrupted = false
+
+    /// Call when drawing stops. Placed balls stay, and a ball in hand is set down where it was.
+    mutating func suspend() {
+        interrupted = true
+        impacts.removeAll()
+    }
 
     mutating func update(size: CGSize, pointer: CGPoint?, pressed: Bool, dt: CGFloat = 1.0 / 30,
                          inputInterval: CGFloat? = nil, banks: inout [SnowBank]) -> CompletedSnowman? {
+        // For one frame after an interruption the pointer counts as gone, which releases any ball in hand
+        // and forgets where the pointer was before.
+        let pointer = interrupted ? nil : pointer
+        interrupted = false
         let floor = DesktopEdge(minX: 0, maxX: size.width, y: 0, id: Self.floorID)
         let ledges = banks.map(\.edge).filter { $0.id != Self.floorID }
         let surfaces = ledges + [floor]
