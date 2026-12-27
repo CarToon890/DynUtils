@@ -15,6 +15,12 @@ open Stillroom/build/DynUtils.app
 
 ถ้า clone ไว้แล้ว ให้เข้าโฟลเดอร์โปรเจกต์ สลับไป `develop` และดึงโค้ดล่าสุดด้วย `git pull --ff-only origin develop` ก่อน build ถ้า DynUtils เปิดอยู่ ให้เลือก **Quit DynUtils** จากเมนูบาร์แล้วเปิด `DynUtils.app` อีกครั้งเพื่อใช้ build ใหม่
 
+ใช้ `./Stillroom/build.sh --install` เพื่อคัดลอกแอปไปที่ `~/Applications` ด้วย
+
+### ให้สิทธิ์ Accessibility อยู่ต่อหลังแก้โค้ด
+
+ค่าเริ่มต้นเซ็นแบบ ad-hoc ซึ่งเปลี่ยนทุกครั้งที่โค้ดเปลี่ยน ทำให้ macOS ลืมสิทธิ์ Accessibility ให้สร้าง certificate ครั้งเดียว: เปิด **Keychain Access** → เมนู **Certificate Assistant → Create a Certificate…** ตั้งชื่อ `DynUtils Dev`, Identity Type เป็น **Self Signed Root**, Certificate Type เป็น **Code Signing** สคริปต์จะใช้ให้เอง (ใช้ชื่ออื่นได้ผ่านตัวแปร `CODESIGN_IDENTITY`) หลังเปลี่ยนมาใช้ครั้งแรกต้องอนุญาตสิทธิ์ใหม่อีกหนึ่งครั้ง
+
 คลิกไอคอนเมฆหิมะในเมนูบาร์ แล้วเลือก **Open DynUtils** เพื่อเปิดหน้าควบคุม
 
 ## ตั้งวอลเปเปอร์และเปิดเอฟเฟกต์
