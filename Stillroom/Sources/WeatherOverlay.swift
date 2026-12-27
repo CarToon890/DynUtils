@@ -802,12 +802,12 @@ private final class ParticleView: NSView {
                 context.closePath()
                 context.clip()
                 context.setAlpha(0.97)
+                // Shows through where two tiles meet, which otherwise can leave a dark pixel.
+                context.setFillColor(CGColor(gray: 0.92, alpha: 1))
+                context.fill(band)
                 if let grain = DesktopDecoration.snowGrain {
                     // Tiles start at the ledge, so the grain travels with its window.
                     context.draw(grain, in: CGRect(x: bank.edge.minX, y: base, width: DesktopDecoration.grainSize.width, height: DesktopDecoration.grainSize.height), byTiling: true)
-                } else {
-                    context.setFillColor(Self.snowballColor)
-                    context.fill(band)
                 }
                 context.restoreGState()
             }
