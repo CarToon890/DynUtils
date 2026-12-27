@@ -26,7 +26,7 @@ xcrun swiftc -module-cache-path "$PWD/build/ModuleCache" -swift-version 6 -targe
     Sources/*.swift -o "$staged/Contents/MacOS/DynUtils"
 xattr -cr "$staged"
 
-# An ad-hoc signature changes with every build, so macOS forgets the app's Accessibility grant.
+# An ad-hoc signature changes whenever the code does, so macOS forgets the app's Accessibility grant.
 # A certificate that stays the same keeps it.
 identity="${CODESIGN_IDENTITY:-}"
 if [[ -z "$identity" ]]; then

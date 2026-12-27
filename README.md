@@ -17,9 +17,9 @@ open Stillroom/build/DynUtils.app
 
 ใช้ `./Stillroom/build.sh --install` เพื่อคัดลอกแอปไปที่ `~/Applications` ด้วย
 
-### ให้สิทธิ์ Accessibility อยู่ต่อหลัง build ใหม่
+### ให้สิทธิ์ Accessibility อยู่ต่อหลังแก้โค้ด
 
-ค่าเริ่มต้นเซ็นแบบ ad-hoc ซึ่งเปลี่ยนทุก build ทำให้ macOS ลืมสิทธิ์ Accessibility ให้สร้าง certificate ครั้งเดียว: เปิด **Keychain Access** → เมนู **Certificate Assistant → Create a Certificate…** ตั้งชื่อ `DynUtils Dev`, Identity Type เป็น **Self Signed Root**, Certificate Type เป็น **Code Signing** สคริปต์จะใช้ให้เอง (ใช้ชื่ออื่นได้ผ่านตัวแปร `CODESIGN_IDENTITY`) หลังเปลี่ยนมาใช้ครั้งแรกต้องอนุญาตสิทธิ์ใหม่อีกหนึ่งครั้ง
+ค่าเริ่มต้นเซ็นแบบ ad-hoc ซึ่งเปลี่ยนทุกครั้งที่โค้ดเปลี่ยน ทำให้ macOS ลืมสิทธิ์ Accessibility ให้สร้าง certificate ครั้งเดียว: เปิด **Keychain Access** → เมนู **Certificate Assistant → Create a Certificate…** ตั้งชื่อ `DynUtils Dev`, Identity Type เป็น **Self Signed Root**, Certificate Type เป็น **Code Signing** สคริปต์จะใช้ให้เอง (ใช้ชื่ออื่นได้ผ่านตัวแปร `CODESIGN_IDENTITY`) หลังเปลี่ยนมาใช้ครั้งแรกต้องอนุญาตสิทธิ์ใหม่อีกหนึ่งครั้ง
 
 คลิกไอคอนเมฆหิมะในเมนูบาร์ แล้วเลือก **Open DynUtils** เพื่อเปิดหน้าควบคุม
 
