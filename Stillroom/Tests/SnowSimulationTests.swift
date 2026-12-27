@@ -43,7 +43,8 @@ struct SnowSimulationTests {
         sweepingClearsThePathAndThrowsClumps()
         screenSaverEndsOnlyAfterNewInput()
         interruptionKeepsCraftedBalls()
-        print("Passed 38 weather, snow, crafting, and decoration regression checks")
+        snowReturnsAfterReopening()
+        print("Passed 39 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -698,6 +699,43 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func snowReturnsAfterReopening() {
+        let window = DesktopEdge(minX: 100, maxX: 500, y: 300, id: 42)
+        let dock = DesktopEdge(minX: 200, maxX: 600, y: 70, id: -2, isDock: true, dockRadius: 20)
+        var banks = [window, dock, DesktopEdge(minX: 0, maxX: 800, y: 0, id: -1)].map { SnowBank(edge: $0) }
+        for index in banks.indices { banks[index].deposit(140, at: 350) }
+        let saved = SavedSnow(
+            banks: banks.map { SavedSnow.Bank(edge: $0.edge, depths: $0.depths) },
+            balls: [SavedSnow.Balls(base: CGPoint(x: 300, y: 300), surface: window, masses: [400])])
+        let data = SnowStore.encode(["display": saved], login: "a")!
+
+        func reopen(login: String) -> (SnowSimulation, SnowCraft) {
+            let loaded = SnowStore.decode(data, login: login)["display"]!
+            var snow = SnowSimulation()
+            var craft = SnowCraft()
+            snow.restore(loaded.banks)
+            craft.restore(loaded.balls)
+            // The Dock has another id, as when the displays are listed in another order.
+            let movedDock = DesktopEdge(minX: 200, maxX: 600, y: 70, id: -3, isDock: true, dockRadius: 20)
+            snow.sync(width: 800, ground: true, ledges: [movedDock, window], sampledAt: 1)
+            _ = snow.updateCraft(&craft, size: CGSize(width: 800, height: 600), pointer: nil, pressed: false,
+                                 dt: 1.0 / 60, inputInterval: 1.0 / 60)
+            return (snow, craft)
+        }
+        let (same, ball) = reopen(login: "a")
+        precondition([-3, 42, -1].allSatisfy { same.depth(at: 350, on: $0) > 5 })
+        precondition(ball.visibleBalls.count == 1 && ball.visibleBalls[0].center.x == 300)
+
+        // After a new login the same window number belongs to another window.
+        let (later, _) = reopen(login: "b")
+        precondition(later.depth(at: 350, on: 42) == 0)
+        precondition([-3, -1].allSatisfy { later.depth(at: 350, on: $0) > 5 })
+
+        // Unreadable or mismatched data must not stop the app from opening.
+        precondition(SnowStore.decode(Data("x".utf8), login: "a").isEmpty)
+        precondition(SnowBank(SavedSnow.Bank(edge: window, depths: [1, 2])) == nil)
     }
 
     private static func interruptionKeepsCraftedBalls() {
