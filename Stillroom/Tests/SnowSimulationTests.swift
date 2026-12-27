@@ -47,7 +47,8 @@ struct SnowSimulationTests {
         banksRepaintOnlyWhenTheyLookDifferent()
         overflowSlidesOffTheBank()
         fullBanksKeepTheirMounds()
-        print("Passed 42 weather, snow, crafting, and decoration regression checks")
+        fullDockShedsOnlyWhenSwept()
+        print("Passed 43 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -755,6 +756,24 @@ struct SnowSimulationTests {
             snow.advance(dt: 1.0 / 60, size: size, count: 0, heavy: false, limits: .standard, wind: 0, pointer: nil)
             precondition(snow.clumps.allSatisfy { $0.slide == nil })
         }
+    }
+
+    private static func fullDockShedsOnlyWhenSwept() {
+        var snow = SnowSimulation()
+        let size = CGSize(width: 600, height: 400)
+        let dock = DesktopEdge(minX: 100, maxX: 500, y: 74, id: -2, isDock: true, dockRadius: 28)
+        snow.sync(width: size.width, ground: false, ledges: [dock])
+        func step(_ pointer: CGPoint? = nil, wind: CGFloat = 0) {
+            snow.advance(dt: 1.0 / 60, size: size, count: 100, heavy: true, limits: .standard, wind: wind, pointer: pointer)
+            if pointer == nil { precondition(snow.clumps.isEmpty) }
+        }
+        for x in stride(from: 103.5, to: 500, by: 7) {
+            snow.deposit(from: CGPoint(x: x, y: 260), to: CGPoint(x: x, y: 73), mass: 120)
+        }
+        for frame in 0..<1800 { step(wind: frame < 900 ? 0 : 1) }
+        precondition(snow.banks[0].depths.max()! <= 12.001 && snow.banks[0].depth(at: 300) > 6)
+        for x in stride(from: 200.0, through: 400, by: 10) { step(CGPoint(x: x, y: 80)) }
+        precondition(!snow.clumps.isEmpty && snow.banks[0].depth(at: 300) < 3)
     }
 
     private static func fullBanksKeepTheirMounds() {

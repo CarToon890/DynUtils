@@ -580,7 +580,8 @@ struct SnowSimulation {
             }
             let cap = CGFloat(edge.id == -1 ? limits.ground : limits.surfaces)
             let outflow = banks[index].settle(dt: dt, wind: wind, maximum: cap)
-            if edge.id == -1 { continue }
+            // A full floor or Dock takes no more snow. Only windows shed it; the Dock's moves when it is swept or rolled.
+            if edge.id == -1 || edge.isDock { continue }
             var pending = spill[edge.id] ?? .zero
             pending.dx += outflow.left
             pending.dy += outflow.right
@@ -633,7 +634,7 @@ struct SnowSimulation {
             let id = banks[index].edge.id
             let cap = CGFloat(id == -1 ? limits.ground : limits.surfaces)
             let excess = banks[index].enforceLimit(cap, wind: wind)
-            if id != -1, excess != .zero {
+            if id != -1, !banks[index].edge.isDock, excess != .zero {
                 spill[id, default: .zero].dx += excess.dx
                 spill[id, default: .zero].dy += excess.dy
             }
