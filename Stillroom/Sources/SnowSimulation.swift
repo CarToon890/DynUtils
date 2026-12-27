@@ -1,6 +1,30 @@
 import CoreGraphics
 import Foundation
 
+/// The snow on one display, kept so that it is still there after the app is reopened.
+struct SavedSnow: Codable {
+    struct Bank: Codable {
+        var edge: DesktopEdge
+        var depths: [CGFloat]
+    }
+
+    struct Balls: Codable {
+        var base: CGPoint
+        var surface: DesktopEdge?
+        var masses: [CGFloat]
+    }
+
+    var banks: [Bank]
+    var balls: [Balls]
+
+    /// Window numbers are reused after a new login, so window snow would land on unrelated windows.
+    /// The floor and the Dock stay. Balls that were on a window fall to whatever is below.
+    mutating func forgetWindows() {
+        banks.removeAll { $0.edge.id >= 0 }
+        for index in balls.indices where (balls[index].surface?.id ?? -1) >= 0 { balls[index].surface = nil }
+    }
+}
+
 struct SnowBank {
     var edge: DesktopEdge
     private(set) var depths: [CGFloat]
@@ -24,6 +48,14 @@ struct SnowBank {
     init(edge: DesktopEdge) {
         self.edge = edge
         depths = Array(repeating: 0, count: max(1, min(512, Int(ceil((edge.maxX - edge.minX) / 7)))))
+    }
+
+    /// Nil when the saved values cannot be a bank on that edge.
+    init?(_ saved: SavedSnow.Bank) {
+        guard saved.edge.maxX > saved.edge.minX else { return nil }
+        self.init(edge: saved.edge)
+        guard saved.depths.count == depths.count, saved.depths.allSatisfy({ $0 >= 0 }) else { return nil }
+        depths = saved.depths
     }
 
     var spacing: CGFloat { (edge.maxX - edge.minX) / CGFloat(depths.count) }
@@ -392,7 +424,8 @@ struct SnowSimulation {
         var remaining = Dictionary(uniqueKeysWithValues: banks.map { ($0.edge.id, $0) })
         banks = surfaces.map { edge in
             var bank = remaining.removeValue(forKey: edge.id)
-                ?? detached.removeValue(forKey: edge.id)?.bank ?? SnowBank(edge: edge)
+                ?? detached.removeValue(forKey: edge.id)?.bank
+                ?? (edge.isDock ? takeDetachedDock() : nil) ?? SnowBank(edge: edge)
             bank.move(to: edge, sampledAt: sampledAt, windowBottom: bottoms[edge.id])
             return bank
         }
@@ -400,6 +433,23 @@ struct SnowSimulation {
             bank.resetMotion()
             detached[id] = (bank, time + 0.75)
         }
+    }
+
+    // The Dock's id follows the order of the displays, which can differ after the app is reopened.
+    private mutating func takeDetachedDock() -> SnowBank? {
+        guard let id = detached.first(where: { $0.value.bank.edge.isDock })?.key else { return nil }
+        return detached.removeValue(forKey: id)?.bank
+    }
+
+    var saved: [SavedSnow.Bank] {
+        (banks + detached.values.map(\.bank)).filter { $0.depths.contains { $0 > 0 } }.map { bank in
+            SavedSnow.Bank(edge: bank.edge, depths: bank.depths.map { ($0 * 100).rounded() / 100 })
+        }
+    }
+
+    /// Saved banks wait like those of a window that just vanished, until `sync` finds their surface.
+    mutating func restore(_ saved: [SavedSnow.Bank]) {
+        for bank in saved.compactMap(SnowBank.init) { detached[bank.edge.id] = (bank, time + 2) }
     }
 
     var hasDeposits: Bool {

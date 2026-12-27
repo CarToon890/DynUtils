@@ -50,6 +50,9 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     private var nextAutomaticVisit = Date().addingTimeInterval(120)
 
     private var overlays: [String: WeatherOverlay] = [:]
+    // Snow from the last run, by display, waiting for that display's overlay.
+    private var savedSnow = SnowStore.load()
+    private var nextSnowSave = Date().addingTimeInterval(60)
     private let screenSaver = DesktopSaver()
     private var saverIdleReset = Date()
     private var nextSaverSceneID: String?
@@ -102,6 +105,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
         powerTimer?.invalidate()
         screenSaver.onDismiss = nil
         screenSaver.stop(restoreFocus: false)
+        saveSnow()
         closeOverlays()
     }
 
@@ -457,6 +461,8 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             updateScheduledWallpaper(now: now)
         }
         startSaverIfIdle(now: now)
+        // Covers a crash or a forced quit. Nothing changes while paused, and pausing saves by itself.
+        if now >= nextSnowSave, pauseReasons.isEmpty { saveSnow() }
         if now >= nextAutomaticVisit, pauseReasons.isEmpty, !screenSaver.isRunning,
            let visitor = prefs.automaticVisitors?.randomElement() { playVisitor(visitor) }
         reconcileWeather()
@@ -534,6 +540,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
                 overlays[id] = WeatherOverlay(screen: screen, style: style) { [weak self] update in
                     self?.updateSnowman(update, on: id)
                 }
+                if let snow = savedSnow.removeValue(forKey: id) { overlays[id]?.restore(snow) }
             }
         }
         if effect == .off { weatherStatus = "Off" }
@@ -542,6 +549,12 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             weatherStatus = weatherScreens.isEmpty ? "No displays enabled"
                 : "\(effect.title) · \(weatherScreens.count) display(s)"
         }
+    }
+
+    /// Displays without an overlay keep what was saved for them.
+    private func saveSnow() {
+        nextSnowSave = Date().addingTimeInterval(60)
+        SnowStore.save(savedSnow.merging(overlays.mapValues(\.savedSnow)) { $1 })
     }
 
     private func suspendOverlays() {
@@ -560,6 +573,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             desktopVisits.removeAll()
             nextAutomaticVisit = Date().addingTimeInterval(120)
             screenSaver.stop(restoreFocus: false)
+            saveSnow()
         } else {
             pauseReasons.remove(reason)
         }

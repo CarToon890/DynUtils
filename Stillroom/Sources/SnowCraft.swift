@@ -171,6 +171,22 @@ struct SnowCraft {
     private var readyForPress = false
     private var interrupted = false
 
+    /// A ball in hand is saved as one let go at the pointer.
+    var saved: [SavedSnow.Balls] {
+        var output = stacks.map { SavedSnow.Balls(base: $0.base, surface: $0.surface, masses: $0.balls) }
+        if heldMass >= Self.minimumMass, let point = previousPoint {
+            output.append(SavedSnow.Balls(base: CGPoint(x: point.x, y: point.y - Self.radius(for: heldMass)),
+                                          surface: nil, masses: [heldMass]))
+        }
+        return output
+    }
+
+    mutating func restore(_ saved: [SavedSnow.Balls]) {
+        stacks = saved.filter { (1...2).contains($0.masses.count) && $0.masses.allSatisfy { $0 > 0 } }
+            .suffix(Self.stackLimit)
+            .map { Stack(base: $0.base, surface: $0.surface, balls: $0.masses) }
+    }
+
     /// Call when drawing stops. Placed balls stay, and a ball in hand is set down where it was.
     mutating func suspend() {
         interrupted = true

@@ -34,6 +34,9 @@ final class WeatherOverlay: NSObject {
     private let window: NSWindow
     private let renderer: ParticleView
     var hasDeposits: Bool { renderer.hasDeposits }
+    var savedSnow: SavedSnow { renderer.savedSnow }
+
+    func restore(_ saved: SavedSnow) { renderer.restore(saved) }
 
     init(screen: NSScreen, style: Style, onSnowman: @escaping (WeatherOverlay.SnowmanUpdate) -> Void) {
         window = NSWindow(contentRect: screen.frame, styleMask: .borderless,
@@ -242,6 +245,13 @@ private final class ParticleView: NSView {
     }
 
     required init?(coder: NSCoder) { nil }
+
+    var savedSnow: SavedSnow { SavedSnow(banks: snow.saved, balls: craft.saved) }
+
+    func restore(_ saved: SavedSnow) {
+        snow.restore(saved.banks)
+        if snowing, style.snowCrafting { craft.restore(saved.balls) }
+    }
 
     func start() {
         let frameRate = CAFrameRateRange(minimum: 30, maximum: style.preferredFPS, preferred: style.preferredFPS)

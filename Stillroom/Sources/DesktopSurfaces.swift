@@ -1,6 +1,6 @@
 import AppKit
 
-struct DesktopEdge: Equatable {
+struct DesktopEdge: Equatable, Codable {
     let minX: CGFloat
     let maxX: CGFloat
     let y: CGFloat
