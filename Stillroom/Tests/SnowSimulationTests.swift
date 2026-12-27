@@ -38,7 +38,8 @@ struct SnowSimulationTests {
         windowLedgesFollowRoundedCorners()
         flakesLandOnTheRoundedCorner()
         originalWallpaperSurvivesSaving()
-        print("Passed 33 weather, snow, crafting, and decoration regression checks")
+        stageManagerStripHoldsNoSnow()
+        print("Passed 34 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -693,6 +694,25 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func stageManagerStripHoldsNoSnow() {
+        func window(_ id: Int, _ owner: String, _ rect: CGRect) -> [String: Any] {
+            [kCGWindowNumber as String: id, kCGWindowOwnerName as String: owner, kCGWindowLayer as String: 0,
+             kCGWindowAlpha as String: 1.0, kCGWindowBounds as String: rect.dictionaryRepresentation]
+        }
+        let thumbnail = CGRect(x: 16, y: 355, width: 86, height: 110)
+        let surfaces = DesktopWindowSnapshot.windowSurfaces(from: [
+            window(1, "Editor", CGRect(x: 263, y: 69, width: 1170, height: 812)),
+            window(2, "WindowManager", CGRect(x: -7, y: 419, width: 66, height: 82)),
+            window(3, "WindowManager", thumbnail),
+            window(4, "System Settings", thumbnail.offsetBy(dx: 0.5, dy: 0))
+        ], mainTop: 956)
+        precondition(surfaces.map(\.holdsSnow) == [true, false, false, false])
+        let snapshot = DesktopWindowSnapshot(frame: CGRect(x: 0, y: 0, width: 1470, height: 956), surfaces: surfaces)
+        precondition(snapshot.edges.map(\.id) == [1] && snapshot.snowWalls.map(\.windowID) == [1])
+        // They still hide floor snow behind them.
+        precondition(snapshot.foreground[-1]?.count == 4)
     }
 
     private static func originalWallpaperSurvivesSaving() {

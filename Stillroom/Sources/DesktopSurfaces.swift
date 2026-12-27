@@ -64,6 +64,37 @@ struct DesktopWindowSnapshot {
         var isDock = false
         // True when the Dock's length is unknown and the strip covers the whole screen side.
         var spansSide = false
+        // False for windows that hide what is behind them but cannot carry snow.
+        var holdsSnow = true
+    }
+
+    /// Reads ordinary windows from a CGWindowList result, front to back.
+    ///
+    /// Stage Manager draws its strip with layer 0 windows of its own: app icons, and one behind each
+    /// tilted thumbnail with the same bounds. macOS reports only the box around a thumbnail, not its
+    /// tilt, so snow placed on one would float.
+    static func windowSurfaces(from windows: [[String: Any]], mainTop: CGFloat) -> [Surface] {
+        let entries = windows.compactMap { info -> (id: Int, rect: CGRect, isStage: Bool)? in
+            guard info[kCGWindowLayer as String] as? Int == 0,
+                  let id = info[kCGWindowNumber as String] as? Int,
+                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
+                  let raw = info[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: raw),
+                  rect.width >= 40, rect.height >= 40 else { return nil }
+            return (id, rect, info[kCGWindowOwnerName as String] as? String == "WindowManager")
+        }
+        let stage = entries.filter(\.isStage).map(\.rect)
+        return entries.map { entry in
+            let rect = entry.rect
+            // The pair can be a point or so apart while a window flies into the strip.
+            let thumbnail = stage.contains {
+                abs($0.minX - rect.minX) < 2 && abs($0.minY - rect.minY) < 2
+                    && abs($0.width - rect.width) < 2 && abs($0.height - rect.height) < 2
+            }
+            return Surface(id: entry.id,
+                           bounds: CGRect(x: rect.minX, y: mainTop - rect.maxY, width: rect.width, height: rect.height),
+                           holdsSnow: !entry.isStage && !thumbnail)
+        }
     }
 
     // The Dock's own window can span the whole display, so use the space macOS reserves for it.
@@ -114,10 +145,10 @@ struct DesktopWindowSnapshot {
         for surface in visible {
             let local = surface.bounds.offsetBy(dx: -frame.minX, dy: -frame.minY)
             let overlapping = earlier.filter { $0.maxX >= local.minX && $0.minX <= local.maxX }
-            if snowWalls.count < 24 {
+            if surface.holdsSnow, snowWalls.count < 24 {
                 snowWalls.append(DesktopSnowWall(windowID: surface.id, bounds: local, foreground: overlapping))
             }
-            if edges.count < 24, local.maxY > 0, local.maxY < frame.height {
+            if surface.holdsSnow, edges.count < 24, local.maxY > 0, local.maxY < frame.height {
                 // The Dock's corners grow with its thickness (about 28 pt on a 74 pt strip).
                 let dockRadius = surface.isDock && !surface.spansSide ? min(local.width, local.height) * 0.38 : 0
                 edges.append(DesktopEdge(minX: local.minX, maxX: local.maxX, y: local.maxY,
@@ -221,17 +252,7 @@ enum DesktopWindowSampler {
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                        kCGNullWindowID) as? [[String: Any]] else { return nil }
         let mainTop = CGDisplayBounds(CGMainDisplayID()).height
-        return windows.compactMap { info in
-            guard let layer = info[kCGWindowLayer as String] as? Int,
-                  let id = info[kCGWindowNumber as String] as? Int,
-                  (info[kCGWindowAlpha as String] as? Double ?? 1) > 0.05,
-                  let raw = info[kCGWindowBounds as String] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: raw),
-                  rect.width >= 40, rect.height >= 40 else { return nil }
-            guard layer == 0 else { return nil }
-            let bounds = CGRect(x: rect.minX, y: mainTop - rect.maxY, width: rect.width, height: rect.height)
-            return DesktopWindowSnapshot.Surface(id: id, bounds: bounds)
-        }
+        return DesktopWindowSnapshot.windowSurfaces(from: windows, mainTop: mainTop)
     }
 }
 
