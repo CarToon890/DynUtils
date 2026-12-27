@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 enum Effect: String, CaseIterable, Codable, Identifiable {
     case off, snow, heavySnow, drizzle, rain, mist, leaves, sakura, fireflies, starfall
@@ -78,6 +78,38 @@ struct SnowDepthLimits: Equatable {
     }
 }
 
+/// The user's own desktop picture, saved before DynUtils replaces it.
+struct OriginalWallpaper: Codable, Equatable {
+    // macOS reports this file for its default wallpaper, which apps can only set back as a still image.
+    private static let systemDefault = "/System/Library/CoreServices/DefaultDesktop.heic"
+
+    let url: URL
+    private var scaling: UInt?
+    private var clipping: Bool?
+    private var fill: [Double]?
+
+    init(url: URL, options: [NSWorkspace.DesktopImageOptionKey: Any]) {
+        self.url = url
+        scaling = (options[.imageScaling] as? NSNumber)?.uintValue
+        clipping = (options[.allowClipping] as? NSNumber)?.boolValue
+        if let color = (options[.fillColor] as? NSColor)?.usingColorSpace(.sRGB) {
+            fill = [color.redComponent, color.greenComponent, color.blueComponent].map(Double.init)
+        }
+    }
+
+    var isSystemDefault: Bool { url.path == Self.systemDefault }
+
+    var options: [NSWorkspace.DesktopImageOptionKey: Any] {
+        var options: [NSWorkspace.DesktopImageOptionKey: Any] = [:]
+        if let scaling { options[.imageScaling] = NSNumber(value: scaling) }
+        if let clipping { options[.allowClipping] = NSNumber(value: clipping) }
+        if let fill, fill.count == 3 {
+            options[.fillColor] = NSColor(srgbRed: fill[0], green: fill[1], blue: fill[2], alpha: 1)
+        }
+        return options
+    }
+}
+
 struct Preferences: Codable {
     var onboardingComplete = false
     var effect: Effect = .off
@@ -137,6 +169,7 @@ struct Preferences: Codable {
     var desired: [String: String] = [:]
     var seenDisplays: Set<String> = []
     var defaultWallpaper: String?
+    var originalWallpapers: [String: OriginalWallpaper]?
 
     private static let key = "stillroom.preferences.v1"
 

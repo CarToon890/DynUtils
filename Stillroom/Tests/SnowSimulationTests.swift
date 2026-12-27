@@ -1,5 +1,4 @@
-import CoreGraphics
-import Foundation
+import AppKit
 
 @main
 struct SnowSimulationTests {
@@ -38,7 +37,8 @@ struct SnowSimulationTests {
         dockLedgeComesFromReservedScreenSpace()
         windowLedgesFollowRoundedCorners()
         flakesLandOnTheRoundedCorner()
-        print("Passed 32 weather, snow, crafting, and decoration regression checks")
+        originalWallpaperSurvivesSaving()
+        print("Passed 33 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -693,6 +693,21 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func originalWallpaperSurvivesSaving() {
+        var preferences = Preferences()
+        let legacy = try! JSONEncoder().encode(preferences)
+        precondition(try! JSONDecoder().decode(Preferences.self, from: legacy).originalWallpapers == nil)
+        let original = OriginalWallpaper(url: URL(fileURLWithPath: "/tmp/holiday photo.png"), options: [
+            .imageScaling: NSNumber(value: NSImageScaling.scaleNone.rawValue), .allowClipping: NSNumber(value: false),
+            .fillColor: NSColor(srgbRed: 0.25, green: 0.5, blue: 0.75, alpha: 1)
+        ])
+        preferences.originalWallpapers = ["display": original]
+        let saved = try! JSONEncoder().encode(preferences)
+        let loaded = try! JSONDecoder().decode(Preferences.self, from: saved).originalWallpapers!["display"]!
+        precondition(loaded == original && !loaded.isSystemDefault && loaded.options.count == 3)
+        precondition((loaded.options[.imageScaling] as? NSNumber)?.uintValue == NSImageScaling.scaleNone.rawValue)
     }
 
 }

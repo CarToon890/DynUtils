@@ -23,11 +23,6 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
         let appliedWallpaper: String?
     }
 
-    private struct Snapshot {
-        let url: URL
-        let options: [NSWorkspace.DesktopImageOptionKey: Any]
-    }
-
     private enum Pause: Hashable { case lock, sleeping, inactive }
 
     @Published var prefs = Preferences.load() {
@@ -57,7 +52,6 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     private var guideEffect: Effect?
     private var lastScheduledCheck: Date?
     @Published private(set) var displaySleepMinutes: Int?
-    private var priorWallpapers: [String: Snapshot] = [:]
     private var pauseReasons: Set<Pause> = []
     private var powerTimer: Timer?
     private let workspace = NSWorkspace.shared
@@ -210,15 +204,21 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
 
     func restore(_ display: String) {
         guard let screen = NSScreen.screens.first(where: { $0.displayKey == display }),
-              let prior = priorWallpapers[display],
+              let original = prefs.originalWallpapers?[display],
               let url = workspace.desktopImageURL(for: screen),
               let applied = wallpaperID(for: url) else { return }
+        guard FileManager.default.fileExists(atPath: original.url.path) else {
+            results[display] = "Couldn’t restore: \(original.url.lastPathComponent) was moved or deleted."
+            return
+        }
         do {
-            try workspace.setDesktopImageURL(prior.url, for: screen, options: prior.options)
-            priorWallpapers[display] = nil
+            try workspace.setDesktopImageURL(original.url, for: screen, options: original.options)
+            prefs.originalWallpapers?[display] = nil
             prefs.rule = .manual
-            prefs.desired[display] = wallpaperID(for: prior.url)
-            results[display] = "Restored previous wallpaper."
+            prefs.desired[display] = nil
+            results[display] = original.isSystemDefault
+                ? "Restored as a still image. To use the macOS default itself, choose it in System Settings → Wallpaper."
+                : "Restored previous wallpaper."
             failedDisplays.remove(display)
             readDisplays()
         } catch {
@@ -227,7 +227,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     }
 
     func canRestore(_ display: Display) -> Bool {
-        display.appliedWallpaper != nil && priorWallpapers[display.id] != nil
+        display.appliedWallpaper != nil && prefs.originalWallpapers?[display.id] != nil
     }
 
     func setLaunchAtLogin(_ enabled: Bool) {
@@ -384,8 +384,10 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
                 try workspace.setDesktopImageURL(stableURL, for: screen,
                     options: [.imageScaling: NSImageScaling.scaleProportionallyUpOrDown.rawValue,
                               .allowClipping: true])
-                if let old, wallpaperID(for: old) == nil || priorWallpapers[id] == nil {
-                    priorWallpapers[id] = Snapshot(url: old, options: oldOptions)
+                // Only a picture that is not ours counts as the original, so switching scenes keeps it.
+                if let old, wallpaperID(for: old) == nil {
+                    prefs.originalWallpapers = (prefs.originalWallpapers ?? [:])
+                        .merging([id: OriginalWallpaper(url: old, options: oldOptions)]) { $1 }
                 }
             }
             results[id] = "Applied \(wallpaper.title)."
