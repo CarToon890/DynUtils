@@ -804,7 +804,7 @@ private final class ParticleView: NSView {
                 context.setAlpha(0.97)
                 if let grain = DesktopDecoration.snowGrain {
                     // Tiles start at the ledge, so the grain travels with its window.
-                    context.draw(grain, in: CGRect(x: bank.edge.minX, y: base, width: 96, height: 96), byTiling: true)
+                    context.draw(grain, in: CGRect(x: bank.edge.minX, y: base, width: DesktopDecoration.grainSize.width, height: DesktopDecoration.grainSize.height), byTiling: true)
                 } else {
                     context.setFillColor(Self.snowballColor)
                     context.fill(band)

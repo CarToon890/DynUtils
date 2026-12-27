@@ -3,9 +3,10 @@ import AppKit
 @MainActor
 enum DesktopDecoration {
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)
-    // A seamless square of off-white grain, 96 pt wide at 2 px per point.
+    // A seamless square of off-white grain at 2 px per point, wide enough that its repeats do not show.
+    static let grainSize = CGSize(width: 224, height: 224)
     static let snowGrain: CGImage? = {
-        let side = 192
+        let side = Int(grainSize.width) * 2
         var seed: UInt64 = 0x5EED
         func noise(cells: Int) -> [Float] {
             let lattice = (0..<cells * cells).map { _ -> Float in
@@ -20,10 +21,11 @@ enum DesktopDecoration {
                     + (at(column, row + 1) * (1 - fx) + at(column + 1, row + 1) * fx) * fy
             }
         }
-        let fine = noise(cells: 96), broad = noise(cells: 4)
-        let pixels = zip(fine, broad).map { fine, broad in
-            // Broad patches decide where the fine grain shows.
-            UInt8(255 * (0.925 - 0.035 * min(1, max(0, (fine + broad - 0.95) * 2.5))))
+        let fine = noise(cells: 224), coarse = noise(cells: 64), broad = noise(cells: 13)
+        let pixels = fine.indices.map { pixel in
+            // Broad patches decide where the grain shows, and are a little darker themselves.
+            let grain = min(1, max(0, (fine[pixel] * 0.65 + coarse[pixel] * 0.35 + broad[pixel] - 0.9) * 2.5))
+            return UInt8(255 * (0.935 - 0.045 * grain - 0.025 * min(1, max(0, (broad[pixel] - 0.35) * 2))))
         }
         return CGDataProvider(data: Data(pixels) as CFData).flatMap {
             CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
@@ -94,7 +96,7 @@ enum DesktopDecoration {
                 context.saveGState()
                 context.translateBy(x: rect.midX, y: rect.midY)
                 context.rotate(by: rotation)
-                context.draw(snowGrain, in: CGRect(x: 0, y: 0, width: 96, height: 96), byTiling: true)
+                context.draw(snowGrain, in: CGRect(origin: .zero, size: grainSize), byTiling: true)
                 context.restoreGState()
             }
             context.drawRadialGradient(snowShade,

@@ -28,6 +28,8 @@ struct SavedSnow: Codable {
 struct SnowBank {
     var edge: DesktopEdge
     private(set) var depths: [CGFloat]
+    /// How full each column gets compared with the deepest, so a bank settles into low mounds and not a flat slab.
+    private let relief: [CGFloat]
     private var motion = WindowMotion()
 
     private struct WindowMotion {
@@ -47,7 +49,13 @@ struct SnowBank {
 
     init(edge: DesktopEdge) {
         self.edge = edge
-        depths = Array(repeating: 0, count: max(1, min(512, Int(ceil((edge.maxX - edge.minX) / 7)))))
+        let count = max(1, min(512, Int(ceil((edge.maxX - edge.minX) / 7))))
+        depths = Array(repeating: 0, count: count)
+        let phase = CGFloat(edge.id % 97) * 1.7
+        relief = (0..<count).map { index in
+            let x = CGFloat(index) * 7
+            return 0.8 + 0.09 * sin(x / 34 + phase) + 0.06 * sin(x / 19 + phase * 2.3) + 0.05 * sin(x / 11 + phase * 0.7)
+        }
     }
 
     /// Nil when the saved values cannot be a bank on that edge.
@@ -74,9 +82,10 @@ struct SnowBank {
         return depths[left] * (1 - fraction) + depths[min(left + 1, depths.count - 1)] * fraction
     }
 
-    mutating func deposit(_ mass: CGFloat, at x: CGFloat) {
+    /// `drifting` snow gathers more on the mounds than between them.
+    mutating func deposit(_ mass: CGFloat, at x: CGFloat, drifting: Bool = false) {
         let index = min(depths.count - 1, max(0, Int((x - edge.minX) / spacing)))
-        depths[index] += mass / spacing
+        depths[index] += mass / spacing * (drifting ? relief[index] / 0.8 : 1)
     }
 
     /// Heaps snow over a few columns without passing `maximum`. Returns what did not fit.
@@ -86,7 +95,7 @@ struct SnowBank {
         for (offset, share) in [(0, 0.34), (-1, 0.22), (1, 0.22), (-2, 0.11), (2, 0.11)] {
             let index = middle + offset
             guard depths.indices.contains(index) else { continue }
-            let added = min(mass * share, max(0, maximum - depths[index]) * spacing)
+            let added = min(mass * share, max(0, maximum * relief[index] - depths[index]) * spacing)
             depths[index] += added / spacing
             left -= added
         }
@@ -256,8 +265,8 @@ struct SnowBank {
         }
 
         // Pressure from a full column feeds its neighbors before snow leaves the ledge.
-        for index in old.indices where old[index] > maximum {
-            let amount = (old[index] - maximum) * rate
+        for index in old.indices where old[index] > maximum * relief[index] {
+            let amount = (old[index] - maximum * relief[index]) * rate
             if index > 0, old[index - 1] < old[index] {
                 let transfer = min(amount * (0.5 - wind * 0.24), (old[index] - old[index - 1]) * rate)
                 depths[index] -= transfer
@@ -280,14 +289,14 @@ struct SnowBank {
 
     mutating func enforceLimit(_ maximum: CGFloat, wind: CGFloat) -> CGVector {
         var overflow = CGVector.zero
-        for index in depths.indices where depths[index] > maximum {
-            var remaining = depths[index] - maximum
-            depths[index] = maximum
+        for index in depths.indices where depths[index] > maximum * relief[index] {
+            var remaining = depths[index] - maximum * relief[index]
+            depths[index] = maximum * relief[index]
             let direction = wind == 0 ? (index < depths.count / 2 ? -1 : 1) : (wind > 0 ? 1 : -1)
             for offset in [direction, -direction, 2 * direction, -2 * direction] {
                 let neighbor = index + offset
                 guard depths.indices.contains(neighbor), remaining > 0 else { continue }
-                let shifted = min(remaining, max(0, maximum - depths[neighbor]))
+                let shifted = min(remaining, max(0, maximum * relief[neighbor] - depths[neighbor]))
                 depths[neighbor] += shifted
                 remaining -= shifted
             }
@@ -375,6 +384,15 @@ struct SnowSimulation {
         }
     }
 
+    /// A crumb of overflow still on its bank: it rises out of the snow and slides around the corner before it falls.
+    struct Slide {
+        let edgeID: Int
+        let right: Bool
+        var inset: CGFloat
+        var speed: CGFloat = 9
+        var lift: CGFloat = -1
+    }
+
     struct Flake {
         var position: CGPoint
         var velocity: CGVector
@@ -382,6 +400,7 @@ struct SnowSimulation {
         let phase: CGFloat
         var mass: CGFloat = 0
         var wall: WallContact?
+        var slide: Slide?
 
         // Small flakes read as further away: slower and fainter.
         var opacity: CGFloat { min(0.92, 0.25 + radius * 0.4) }
@@ -565,14 +584,8 @@ struct SnowSimulation {
             var pending = spill[edge.id] ?? .zero
             pending.dx += outflow.left
             pending.dy += outflow.right
-            if pending.dx >= 2, clumps.count < 160 {
-                emit(mass: pending.dx, x: edge.minX - 1, y: edge.y + 1, speed: -21 + wind * 10, rise: -5)
-                pending.dx = 0
-            }
-            if pending.dy >= 2, clumps.count < 160 {
-                emit(mass: pending.dy, x: edge.maxX + 1, y: edge.y + 1, speed: 21 + wind * 10, rise: -5)
-                pending.dy = 0
-            }
+            shed(&pending.dx, from: banks[index], right: false, dt: dt)
+            shed(&pending.dy, from: banks[index], right: true, dt: dt)
             spill[edge.id] = pending
         }
 
@@ -598,6 +611,11 @@ struct SnowSimulation {
 
         for index in clumps.indices.reversed() {
             var clump = clumps[index]
+            if clump.slide != nil {
+                slide(&clump, dt: dt)
+                clumps[index] = clump
+                continue
+            }
             if clump.wall == nil {
                 clump.velocity.dy -= 265 * dt
                 clump.velocity.dx += (wind * 68 - clump.velocity.dx) * min(1, dt * 0.77)
@@ -619,6 +637,52 @@ struct SnowSimulation {
                 spill[id, default: .zero].dx += excess.dx
                 spill[id, default: .zero].dy += excess.dy
             }
+        }
+    }
+
+    /// Turns overflow into crumbs of uneven size, taken from the snow near the end of the bank.
+    private mutating func shed(_ pending: inout CGFloat, from bank: SnowBank, right: Bool, dt: CGFloat) {
+        guard pending >= 6, clumps.count < 160, pending >= 60 || CGFloat.random(in: 0...1) < dt * 3 else { return }
+        let share = CGFloat.random(in: 0...1)
+        let mass = min(pending, 6 + 40 * share * share + pending * 0.1)
+        pending -= mass
+        let width = bank.edge.maxX - bank.edge.minX
+        let inset = min(width / 3, CGFloat.random(in: 8...26))
+        emit(mass: mass, x: right ? bank.edge.maxX - inset : bank.edge.minX + inset, y: bank.edge.y, speed: 0, rise: 0)
+        clumps[clumps.count - 1].slide = Slide(edgeID: bank.edge.id, right: right, inset: inset)
+        slide(&clumps[clumps.count - 1], dt: 0)
+    }
+
+    private func slide(_ clump: inout Flake, dt: CGFloat) {
+        guard var path = clump.slide, let bank = banks.first(where: { $0.edge.id == path.edgeID }) else {
+            clump.slide = nil
+            return
+        }
+        let edge = bank.edge
+        let outward: CGFloat = path.right ? 1 : -1
+        func surface(_ inset: CGFloat) -> CGPoint {
+            let x = path.right ? edge.maxX - max(0, inset) : edge.minX + max(0, inset)
+            return CGPoint(x: x, y: edge.y - edge.cornerDrop(at: x) + bank.depth(at: x))
+        }
+        // The slope just ahead sets the direction, and how strongly the crumb is pulled along.
+        let here = surface(path.inset), ahead = surface(path.inset - 1)
+        let fall = max(0, here.y - ahead.y)
+        let length = hypot(1, fall)
+        path.speed = min(130, path.speed + (14 + 190 * fall / length) * dt)
+        path.inset -= path.speed * dt / length
+        path.lift = min(0.45, path.lift + dt * 3)
+        let point = surface(path.inset)
+        let normal = CGVector(dx: outward * fall / length, dy: 1 / length)
+        clump.position = CGPoint(x: point.x + normal.dx * clump.radius * path.lift,
+                                 y: point.y + normal.dy * clump.radius * path.lift)
+        clump.velocity = CGVector(dx: outward * path.speed / length, dy: -path.speed * fall / length)
+        clump.slide = path
+        if path.inset <= 0.3 {
+            clump.slide = nil
+            // Just past the end, so that it does not land on the bank it came from.
+            let end = path.right ? edge.maxX + 0.5 : edge.minX - 0.5
+            clump.position.x = path.right ? max(end, clump.position.x) : min(end, clump.position.x)
+            clump.velocity.dx = outward * max(8, abs(clump.velocity.dx))
         }
     }
 
@@ -644,14 +708,15 @@ struct SnowSimulation {
     }
 
     @discardableResult
-    mutating func deposit(from start: CGPoint, to end: CGPoint, mass: CGFloat) -> Bool {
+    mutating func deposit(from start: CGPoint, to end: CGPoint, mass: CGFloat, drifting: Bool = false) -> Bool {
         guard let hit = firstBankImpact(from: start, to: end) else { return false }
-        banks[hit.index].deposit(mass, at: start.x + (end.x - start.x) * hit.fraction)
+        banks[hit.index].deposit(mass, at: start.x + (end.x - start.x) * hit.fraction, drifting: drifting)
         return true
     }
 
     mutating func moveFlake(_ flake: inout Flake, dt: CGFloat, mass: CGFloat) -> Bool {
         var start = flake.position
+        let drifting = flake.mass == 0 // a falling flake, not a clump
         if let contact = flake.wall {
             flake.wall = nil
             if let wall = walls.first(where: { $0.windowID == contact.windowID }) {
@@ -667,14 +732,14 @@ struct SnowSimulation {
                         flake.wall = contact
                     }
                     flake.position = end
-                    return deposit(from: start, to: end, mass: mass)
+                    return deposit(from: start, to: end, mass: mass, drifting: drifting)
                 }
             }
         }
 
         let end = CGPoint(x: start.x + flake.velocity.dx * dt, y: start.y + flake.velocity.dy * dt)
         if let collision = firstWall(from: start, to: end, radius: flake.radius) {
-            if deposit(from: start, to: collision.point, mass: mass) { return true }
+            if deposit(from: start, to: collision.point, mass: mass, drifting: drifting) { return true }
             flake.wall = collision.contact
             flake.position = collision.point
             flake.velocity = CGVector(dx: 0, dy: -min(46, max(8, abs(flake.velocity.dy) * 0.46)))
@@ -682,7 +747,7 @@ struct SnowSimulation {
         }
 
         flake.position = end
-        return deposit(from: start, to: end, mass: mass)
+        return deposit(from: start, to: end, mass: mass, drifting: drifting)
     }
 
     private func firstWall(from start: CGPoint, to end: CGPoint, radius: CGFloat)

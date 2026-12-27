@@ -45,7 +45,9 @@ struct SnowSimulationTests {
         interruptionKeepsCraftedBalls()
         snowReturnsAfterReopening()
         banksRepaintOnlyWhenTheyLookDifferent()
-        print("Passed 40 weather, snow, crafting, and decoration regression checks")
+        overflowSlidesOffTheBank()
+        fullBanksKeepTheirMounds()
+        print("Passed 42 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -351,14 +353,18 @@ struct SnowSimulationTests {
         for x: CGFloat in [15, 90] {
             precondition(snow.deposit(from: CGPoint(x: x, y: 100), to: CGPoint(x: x, y: -1), mass: 900))
         }
+        // The limit is the height of the tallest mound, so a short bank may stay a little under it.
+        func reaches(_ limit: CGFloat, _ bank: SnowBank) -> Bool {
+            (limit * 0.6...limit).contains(bank.depths.max()!)
+        }
         let limits = SnowDepthLimits(ground: 9, surfaces: 4)
         snow.advance(dt: 1.0 / 30, size: size, count: 0, heavy: false, limits: limits, wind: 1, pointer: nil)
-        precondition(snow.banks[0].depths.max() == 4)
-        precondition(snow.banks[1].depths.max() == 9)
+        precondition(reaches(4, snow.banks[0]))
+        precondition(reaches(9, snow.banks[1]))
         let lowered = SnowDepthLimits(ground: 3, surfaces: 4)
         snow.advance(dt: 1.0 / 30, size: size, count: 0, heavy: false, limits: lowered, wind: 1, pointer: nil)
-        precondition(snow.banks[1].depths.max() == 3)
-        precondition(snow.banks[0].depths.max() == 4)
+        precondition(reaches(3, snow.banks[1]))
+        precondition(reaches(4, snow.banks[0]))
         precondition(!snow.clumps.isEmpty)
     }
 
@@ -713,6 +719,50 @@ struct SnowSimulationTests {
         precondition(!active(.automatic) && active(.automatic, battery: true))
         precondition(active(.automatic, low: true) && active(.automatic, hot: true))
         precondition(active(.always) && !active(.never, battery: true, low: true, hot: true))
+    }
+
+    private static func overflowSlidesOffTheBank() {
+        var snow = SnowSimulation()
+        let size = CGSize(width: 600, height: 400)
+        let ledge = DesktopEdge(minX: 100, maxX: 500, y: 200, id: 1)
+        snow.sync(width: size.width, ground: false, ledges: [ledge])
+        for x in stride(from: 103.5, to: 500, by: 7) {
+            snow.deposit(from: CGPoint(x: x, y: 260), to: CGPoint(x: x, y: 199), mass: 120)
+        }
+        var started = 0, fell = 0, wasSliding = false
+        for frame in 0..<600 {
+            snow.advance(dt: 1.0 / 60, size: size, count: 0, heavy: false, limits: .standard, wind: 0, pointer: nil)
+            for crumb in snow.clumps {
+                if let path = crumb.slide {
+                    // Still touching the snow it came from.
+                    let x = path.right ? ledge.maxX - path.inset : ledge.minX + path.inset
+                    let surface = CGPoint(x: x, y: ledge.y - ledge.cornerDrop(at: x) + snow.banks[0].depth(at: x))
+                    let gap = hypot(crumb.position.x - surface.x, crumb.position.y - surface.y)
+                    // Skips the first moments, while the overfull bank itself drops to its limit.
+                    precondition(path.inset < 27 && (frame < 30 || gap < crumb.radius + 1.5), "gap \(gap) radius \(crumb.radius) inset \(path.inset) frame \(frame)")
+                    started += 1
+                } else {
+                    precondition(crumb.position.x <= ledge.minX || crumb.position.x >= ledge.maxX)
+                    fell += 1
+                }
+            }
+            wasSliding = snow.clumps.contains { $0.slide != nil }
+        }
+        precondition(started > 0 && fell > 0)
+        // A window that closes lets go of the snow still sliding on it.
+        if wasSliding {
+            snow.sync(width: size.width, ground: false, ledges: [])
+            snow.advance(dt: 1.0 / 60, size: size, count: 0, heavy: false, limits: .standard, wind: 0, pointer: nil)
+            precondition(snow.clumps.allSatisfy { $0.slide == nil })
+        }
+    }
+
+    private static func fullBanksKeepTheirMounds() {
+        var bank = SnowBank(edge: DesktopEdge(minX: 0, maxX: 700, y: 0, id: -1))
+        for x in stride(from: 3.5, to: 700, by: 7) { bank.deposit(400, at: x) }
+        _ = bank.enforceLimit(20, wind: 0)
+        let outline = bank.contour.dropFirst(5).dropLast(5)
+        precondition(outline.max()! <= 20 && outline.max()! - outline.min()! > 3)
     }
 
     private static func banksRepaintOnlyWhenTheyLookDifferent() {
