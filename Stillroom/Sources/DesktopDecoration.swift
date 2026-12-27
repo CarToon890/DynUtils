@@ -3,7 +3,38 @@ import AppKit
 @MainActor
 enum DesktopDecoration {
     private static let space = CGColorSpace(name: CGColorSpace.sRGB)
-    private static let snow = gradient([0xffffff, 0xecf6fa, 0xa2b9d4], at: [0, 0.54, 1])
+    // A seamless square of off-white grain, 96 pt wide at 2 px per point.
+    static let snowGrain: CGImage? = {
+        let side = 192
+        var seed: UInt64 = 0x5EED
+        func noise(cells: Int) -> [Float] {
+            let lattice = (0..<cells * cells).map { _ -> Float in
+                seed = seed &* 6364136223846793005 &+ 1442695040888963407
+                return Float(seed >> 40) / Float(1 << 24)
+            }
+            return (0..<side * side).map { pixel in
+                let x = Float(pixel % side) * Float(cells) / Float(side), y = Float(pixel / side) * Float(cells) / Float(side)
+                let column = Int(x), row = Int(y), fx = x - Float(column), fy = y - Float(row)
+                func at(_ c: Int, _ r: Int) -> Float { lattice[(r % cells) * cells + c % cells] }
+                return (at(column, row) * (1 - fx) + at(column + 1, row) * fx) * (1 - fy)
+                    + (at(column, row + 1) * (1 - fx) + at(column + 1, row + 1) * fx) * fy
+            }
+        }
+        let fine = noise(cells: 96), broad = noise(cells: 4)
+        let pixels = zip(fine, broad).map { fine, broad in
+            // Broad patches decide where the fine grain shows.
+            UInt8(255 * (0.925 - 0.035 * min(1, max(0, (fine + broad - 0.95) * 2.5))))
+        }
+        return CGDataProvider(data: Data(pixels) as CFData).flatMap {
+            CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: side,
+                    space: CGColorSpace(name: CGColorSpace.genericGrayGamma2_2)!, bitmapInfo: [], provider: $0,
+                    decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+        }
+    }()
+    // Shading laid over the grain: clear where light falls, a soft neutral grey around the far side.
+    private static let snowShade = CGGradient(
+        colorsSpace: space, colors: [color(0x4c5058, alpha: 0), color(0x4c5058, alpha: 0.05), color(0x4c5058, alpha: 0.28)] as CFArray,
+        locations: [0, 0.55, 1])!
     private static let needles = gradient([0x69a789, 0x2d695a, 0x163c3b], at: [0, 0.45, 1])
 
     static func draw(_ props: Set<DesktopProp>, layouts: [DesktopProp: DecorationLayout],
@@ -33,22 +64,44 @@ enum DesktopDecoration {
         context.saveGState()
         context.translateBy(x: ball.center.x, y: ball.center.y)
         context.scaleBy(x: 1 + ball.compression * 0.55, y: 1 - ball.compression)
-        drawSnowball(in: context, rect: CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius))
+        drawSnowball(in: context, rect: CGRect(x: -radius, y: -radius, width: 2 * radius, height: 2 * radius),
+                     rotation: ball.rotation)
+        // Faint dents turn with the ball, so rolling shows.
         context.rotate(by: ball.rotation)
         for (x, y, size) in [(-0.53, 0.28, 0.13), (-0.17, 0.55, 0.10), (0.38, -0.35, 0.16), (0.53, 0.14, 0.084)] {
             ellipse(in: context, x: x * radius, y: y * radius, rx: radius * size, ry: radius * size * 0.65,
-                    color: 0x6685a2, alpha: 0.37)
+                    color: 0x6e727a, alpha: 0.075)
         }
         context.restoreGState()
     }
 
-    private static func drawSnowball(in context: CGContext, rect: CGRect) {
-        shade(CGPath(ellipseIn: rect, transform: nil), in: context) {
-            context.drawRadialGradient(snow,
+    /// A packed ball in the same off-white grain as the banks, with a slightly uneven outline.
+    private static func drawSnowball(in context: CGContext, rect: CGRect, rotation: CGFloat = 0) {
+        let outline = CGMutablePath()
+        for step in 0..<72 {
+            let angle = CGFloat(step) * .pi / 36
+            // Never outside `rect`, which is what the ball collides with.
+            let reach = 0.99 + 0.005 * sin(3 * angle + 0.8) + 0.005 * sin(5 * angle + 2.1)
+            let point = CGPoint(x: rect.midX + cos(angle + rotation) * reach * rect.width / 2,
+                                y: rect.midY + sin(angle + rotation) * reach * rect.height / 2)
+            if step == 0 { outline.move(to: point) } else { outline.addLine(to: point) }
+        }
+        outline.closeSubpath()
+        shade(outline, in: context) {
+            context.setFillColor(CGColor(gray: 0.92, alpha: 1))
+            context.fill(rect)
+            if let snowGrain {
+                context.saveGState()
+                context.translateBy(x: rect.midX, y: rect.midY)
+                context.rotate(by: rotation)
+                context.draw(snowGrain, in: CGRect(x: 0, y: 0, width: 96, height: 96), byTiling: true)
+                context.restoreGState()
+            }
+            context.drawRadialGradient(snowShade,
                                        startCenter: CGPoint(x: rect.midX - rect.width * 0.15,
                                                             y: rect.midY + rect.height * 0.19),
                                        startRadius: 1, endCenter: CGPoint(x: rect.midX, y: rect.midY),
-                                       endRadius: rect.width * 0.68, options: .drawsAfterEndLocation)
+                                       endRadius: rect.width * 0.62, options: .drawsAfterEndLocation)
         }
     }
 
