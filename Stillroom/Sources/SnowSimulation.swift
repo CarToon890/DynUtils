@@ -82,6 +82,80 @@ struct SnowBank {
         return depths[left] * (1 - fraction) + depths[min(left + 1, depths.count - 1)] * fraction
     }
 
+    /// The rounded end of a bank on a rounded corner: snow stays thick almost to the end, curls over it
+    /// and stops in a blunt lip, instead of thinning out all the way down the corner.
+    struct Crown {
+        /// Where the lip starts, measured from the end of the edge.
+        let inset: CGFloat
+        /// How far below the flat top the lip hangs.
+        let drop: CGFloat
+        /// The width of the curve.
+        let reach: CGFloat
+
+        /// 0 at the lip, 1 where the curve has reached the top of the bank.
+        func height(at inset: CGFloat) -> CGFloat {
+            let t = 1 - min(1, max(0, (inset - self.inset) / reach))
+            return sqrt(max(0, 1 - t * t))
+        }
+    }
+
+    /// Nil for a square end, and for one without snow.
+    func crown(right: Bool, in depths: [CGFloat]) -> Crown? {
+        let radius = edge.radius
+        guard radius > 0 else { return nil }
+        let depth = depth(at: right ? edge.maxX - 10 : edge.minX + 10, in: depths)
+        guard depth >= 0.45 else { return nil }
+        let drop = min(radius * 0.36, depth * 0.5 + 1.5)
+        let inset = max(0, edge.cornerInset(atDrop: drop) - 3)
+        let reach = min(24, depth + drop, max(1, (edge.maxX - edge.minX) / 2 - inset))
+        return Crown(inset: inset, drop: drop, reach: reach)
+    }
+
+    /// The most a bank may hang over the face of its window: less than the gap above title bar controls.
+    static let overhangLimit: CGFloat = 5
+
+    /// How far snow of this depth hangs over the face of a window, like snow over the eaves of a roof.
+    /// Nothing hangs over the Dock or the floor.
+    func overhang(at x: CGFloat, depth: CGFloat) -> CGFloat {
+        guard edge.isWindow else { return 0 }
+        let along = x - edge.minX
+        let wave = 0.70 + 0.20 * sin(along / 27 + 1) + 0.10 * sin(along / 11.3)
+        return min(Self.overhangLimit, max(0, depth) * 0.4) * wave
+    }
+
+    /// How far below the flat top the underside of a curled end is, `inset` from the start of its lip.
+    func underside(at x: CGFloat, inset: CGFloat, depth: CGFloat, crown: Crown) -> CGFloat {
+        let hang = overhang(at: x, depth: depth)
+        var under = min(edge.cornerDrop(at: x), crown.drop) + hang
+        var blunt: CGFloat = 3, rounding = min(2, crown.drop / 2)
+        if hang > 0 {
+            // Over a window the end droops in a soft lobe instead of following the corner to a point.
+            let t = 1 - min(1, inset / 26)
+            under = crown.drop * t * t + hang
+            blunt = 5
+            rounding += hang
+        }
+        let t = 1 - min(1, inset / blunt)
+        return under - rounding * (1 - sqrt(1 - t * t))
+    }
+
+    /// The top of the snow at `x`, or of the bare edge, measured from the flat top.
+    func rise(at x: CGFloat) -> CGFloat {
+        let depth = depth(at: x)
+        // Beyond this the corner and the curve have both ended.
+        guard edge.radius > 0, min(x - edge.minX, edge.maxX - x) < edge.radius + 24 else { return depth }
+        let right = edge.maxX - x < x - edge.minX
+        return rise(at: x, depth: depth, crown: crown(right: right, in: depths))
+    }
+
+    func rise(at x: CGFloat, depth: CGFloat, crown: Crown?) -> CGFloat {
+        let ground = -edge.cornerDrop(at: x)
+        guard let crown else { return ground + depth }
+        let inset = min(x - edge.minX, edge.maxX - x)
+        guard inset >= crown.inset else { return ground }
+        return max(ground, (depth + crown.drop) * crown.height(at: inset) - crown.drop)
+    }
+
     /// `drifting` snow gathers more on the mounds than between them.
     mutating func deposit(_ mass: CGFloat, at x: CGFloat, drifting: Bool = false) {
         let index = min(depths.count - 1, max(0, Int((x - edge.minX) / spacing)))
@@ -279,7 +353,8 @@ struct SnowBank {
             }
         }
         let last = old.count - 1
-        let lip = min(maximum * 0.46, spacing * 0.76)
+        // On a rounded corner the snow stays as thick as the rest; `crown` gives it its curve.
+        let lip = edge.radius > 0 ? maximum * 0.8 : min(maximum * 0.46, spacing * 0.76)
         let left = max(0, old[0] - lip * (1 + wind * 0.40)) * rate
         let right = max(0, old[last] - lip * (1 - wind * 0.40)) * rate
         depths[0] -= left
@@ -363,7 +438,7 @@ struct SnowBank {
         guard entry <= exit else { return nil }
         func clearance(at t: CGFloat) -> CGFloat {
             let x = start.x + dx * t
-            return start.y + dy * t - edge.y + edge.cornerDrop(at: x) - depth(at: x)
+            return start.y + dy * t - edge.y - rise(at: x)
         }
         let before = clearance(at: entry)
         let after = clearance(at: exit)
@@ -493,6 +568,11 @@ struct SnowSimulation {
 
     func depth(at x: CGFloat, on edgeID: Int) -> CGFloat {
         banks.first { $0.edge.id == edgeID }?.depth(at: x) ?? 0
+    }
+
+    /// The height of the surface at `x`, snow included.
+    func surface(at x: CGFloat, of edge: DesktopEdge) -> CGFloat {
+        edge.y + (banks.first { $0.edge.id == edge.id }?.rise(at: x) ?? -edge.cornerDrop(at: x))
     }
 
     mutating func clearAirborne() {
@@ -663,7 +743,7 @@ struct SnowSimulation {
         let outward: CGFloat = path.right ? 1 : -1
         func surface(_ inset: CGFloat) -> CGPoint {
             let x = path.right ? edge.maxX - max(0, inset) : edge.minX + max(0, inset)
-            return CGPoint(x: x, y: edge.y - edge.cornerDrop(at: x) + bank.depth(at: x))
+            return CGPoint(x: x, y: edge.y + bank.rise(at: x))
         }
         // The slope just ahead sets the direction, and how strongly the crumb is pulled along.
         let here = surface(path.inset), ahead = surface(path.inset - 1)
@@ -678,7 +758,7 @@ struct SnowSimulation {
                                  y: point.y + normal.dy * clump.radius * path.lift)
         clump.velocity = CGVector(dx: outward * path.speed / length, dy: -path.speed * fall / length)
         clump.slide = path
-        if path.inset <= 0.3 {
+        if path.inset <= (bank.crown(right: path.right, in: bank.depths)?.inset ?? 0) + 0.3 {
             clump.slide = nil
             // Just past the end, so that it does not land on the bank it came from.
             let end = path.right ? edge.maxX + 0.5 : edge.minX - 0.5
