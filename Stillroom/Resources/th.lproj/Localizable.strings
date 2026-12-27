@@ -98,7 +98,9 @@
 "Tree lights" = "ไฟประดับต้นไม้";
 "Show effects above windows" = "แสดงเอฟเฟกต์เหนือหน้าต่าง";
 "Battery Saver" = "ประหยัดแบตเตอรี่";
-"Battery Saver limits weather to 30 FPS and reduces particles." = "โหมดประหยัดแบตเตอรี่จำกัดเอฟเฟกต์ที่ 30 FPS และลดจำนวนอนุภาค";
+"Battery Saver halves the snow and other particles, repaints snow banks less often, and limits weather to 30 FPS. Automatic turns it on when the Mac is unplugged, in Low Power Mode, or hot." = "ประหยัดแบตเตอรี่ลดเกล็ดหิมะและอนุภาคอื่นลงครึ่งหนึ่ง วาดกองหิมะห่างขึ้น และจำกัดเอฟเฟกต์ที่ 30 FPS แบบอัตโนมัติจะเปิดเองเมื่อถอดปลั๊ก Mac อยู่ในโหมดพลังงานต่ำ หรือเครื่องร้อน";
+"Keep 60 FPS while saving" = "คง 60 FPS ขณะประหยัดแบตเตอรี่";
+"Saving power now." = "กำลังประหยัดแบตเตอรี่";
 "Press a key or move the pointer to exit. macOS controls screen locking." = "กดปุ่มหรือขยับตัวชี้เพื่อออก การล็อกหน้าจออยู่ในการควบคุมของ macOS";
 "Effects run independently of your wallpaper unless Match effect is enabled." = "เอฟเฟกต์แยกจากภาพพื้นหลัง ยกเว้นเมื่อเปิดกฎตามเอฟเฟกต์";
 "Choose a demo, then look at the desktop. Closing this guide returns to your selected weather." = "เลือกตัวอย่างแล้วดูที่เดสก์ท็อป เมื่อปิดคู่มือจะกลับไปใช้เอฟเฟกต์ที่เลือกไว้";
@@ -119,3 +121,6 @@
 "You’re using the macOS default wallpaper. DynUtils can only restore it as a still image. To get the original back, choose it again in System Settings." = "คุณใช้ภาพพื้นหลังเริ่มต้นของ macOS อยู่ DynUtils คืนให้ได้เป็นภาพนิ่งเท่านั้น ถ้าต้องการแบบเดิม ให้เลือกใหม่ใน System Settings";
 "Restored as a still image. Choose the macOS default again in System Settings to get the original back." = "คืนเป็นภาพนิ่งแล้ว ถ้าต้องการแบบเดิม ให้เลือกภาพเริ่มต้นของ macOS ใหม่ใน System Settings";
 "Open Wallpaper Settings…" = "เปิดการตั้งค่าภาพพื้นหลัง…";
+"Automatic" = "อัตโนมัติ";
+"Always" = "ตลอดเวลา";
+"Never" = "ไม่ใช้";

@@ -39,6 +39,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     /// Displays whose macOS default wallpaper came back as a still image.
     @Published private(set) var restoredAsStill: Set<String> = []
     @Published private(set) var weatherStatus = "Off"
+    @Published private(set) var savesPower = false
     @Published private(set) var loginStatus = SMAppService.mainApp.status
     @Published private(set) var loginError: String?
     @Published private(set) var canUndoDecoration = false
@@ -520,12 +521,16 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             overlays.removeValue(forKey: key)?.close()
         }
         let reduced = prefs.reduceMotion || workspace.accessibilityDisplayShouldReduceMotion
-        let lowPower = prefs.batterySaver
+        let machine = ProcessInfo.processInfo
+        let lowPower = prefs.powerSaving.isActive(
+            onBattery: battery, lowPowerMode: machine.isLowPowerModeEnabled,
+            hot: machine.thermalState == .serious || machine.thermalState == .critical)
+        if savesPower != lowPower { savesPower = lowPower }
         for screen in screens {
             let id = screen.displayKey
             let style = WeatherOverlay.Style(
                 effect: weatherIDs.contains(id) ? effect : .off, density: prefs.density, wind: prefs.wind,
-                reduceMotion: reduced, lowPower: lowPower, rainbow: prefs.rainbow,
+                reduceMotion: reduced, lowPower: lowPower, halfRate: lowPower && !prefs.keepsFullFrameRate, rainbow: prefs.rainbow,
                 lightning: prefs.lightning, groundSnow: prefs.groundSnow == true,
                 surfaceSnow: prefs.surfaceSnow == true,
                 snowDepth: SnowDepthLimits(ground: prefs.groundSnowDepth, surfaces: prefs.surfaceSnowDepth),

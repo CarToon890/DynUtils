@@ -363,10 +363,17 @@ private struct Studio: View {
                 get: { session.prefs.effectsAboveWindows == true },
                 set: { session.prefs.effectsAboveWindows = $0 }
             ))
-            Toggle("Battery Saver", isOn: $session.prefs.batterySaver)
+            Picker("Battery Saver", selection: $session.prefs.powerSaving) {
+                ForEach(PowerSaving.allCases) { Text(LocalizedStringKey($0.title)).tag($0) }
+            }.fixedSize()
+            Toggle("Keep 60 FPS while saving", isOn: $session.prefs.keepsFullFrameRate)
+                .disabled(session.prefs.powerSaving == .never)
+            if session.savesPower {
+                Text("Saving power now.").font(.caption).foregroundStyle(.secondary)
+            }
             Toggle("Pause on battery", isOn: $session.prefs.pauseOnBattery)
             Toggle("Reduce motion", isOn: $session.prefs.reduceMotion)
-            Text("Battery Saver limits weather to 30 FPS and reduces particles.")
+            Text("Battery Saver halves the snow and other particles, repaints snow banks less often, and limits weather to 30 FPS. Automatic turns it on when the Mac is unplugged, in Low Power Mode, or hot.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Open at login", isOn: Binding(
                 get: { session.loginStatus == .enabled || session.loginStatus == .requiresApproval },

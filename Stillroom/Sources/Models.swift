@@ -8,6 +8,20 @@ enum Effect: String, CaseIterable, Codable, Identifiable {
     }
 }
 
+enum PowerSaving: String, CaseIterable, Codable, Identifiable {
+    case automatic, always, never
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    func isActive(onBattery: Bool, lowPowerMode: Bool, hot: Bool) -> Bool {
+        switch self {
+        case .automatic: onBattery || lowPowerMode || hot
+        case .always: true
+        case .never: false
+        }
+    }
+}
+
 enum EffectDensity: String, CaseIterable, Codable, Identifiable {
     case light, balanced, full
 
@@ -119,9 +133,16 @@ struct Preferences: Codable {
     var manualPause = false
     var pauseOnBattery = false
     private var weatherBatterySaver: Bool?
-    var batterySaver: Bool {
-        get { weatherBatterySaver ?? false }
-        set { weatherBatterySaver = newValue }
+    private var powerSavingMode: PowerSaving?
+    // The on/off switch of earlier versions counts only when it was on.
+    var powerSaving: PowerSaving {
+        get { powerSavingMode ?? (weatherBatterySaver == true ? .always : .automatic) }
+        set { powerSavingMode = newValue }
+    }
+    private var fullFrameRateWhenSaving: Bool?
+    var keepsFullFrameRate: Bool {
+        get { fullFrameRateWhenSaving ?? false }
+        set { fullFrameRateWhenSaving = newValue }
     }
     var reduceMotion = false
     // Optional storage lets existing v1 preferences decode without a density key.
