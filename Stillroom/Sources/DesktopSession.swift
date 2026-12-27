@@ -482,7 +482,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
     private func reconcileWeather() {
         let effect = guideEffect ?? prefs.effect
         if screenSaver.isRunning {
-            closeOverlays()
+            suspendOverlays()
             weatherStatus = effect == .off ? "Off" : "Paused: screen saver"
             return
         }
@@ -494,7 +494,7 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
         if pauseReasons.contains(.sleeping) { causes.append("display asleep") }
         if pauseReasons.contains(.inactive) { causes.append("inactive session") }
         if !pauseReasons.isEmpty {
-            closeOverlays()
+            suspendOverlays()
             weatherStatus = effect == .off ? "Off" : "Paused: " + causes.joined(separator: ", ")
             return
         }
@@ -542,6 +542,10 @@ final class DesktopSession: NSObject, ObservableObject, NSApplicationDelegate {
             weatherStatus = weatherScreens.isEmpty ? "No displays enabled"
                 : "\(effect.title) · \(weatherScreens.count) display(s)"
         }
+    }
+
+    private func suspendOverlays() {
+        for overlay in overlays.values { overlay.suspend() }
     }
 
     private func closeOverlays() {
