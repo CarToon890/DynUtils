@@ -15,6 +15,11 @@ final class DesktopSaver {
         return idleSeconds >= threshold && sinceReset >= threshold
     }
 
+    /// True once the user has touched anything after the first half second, which belongs to the click or key that started it.
+    nonisolated static func inputArrived(idleSeconds: TimeInterval, sinceStart: TimeInterval) -> Bool {
+        sinceStart - idleSeconds > 0.5
+    }
+
     static var idleSeconds: TimeInterval {
         let types: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .mouseMoved, .leftMouseDown,
                                     .rightMouseDown, .otherMouseDown, .leftMouseDragged,
@@ -50,6 +55,8 @@ final class DesktopSaver {
         return nil
     }
     private var inputMonitor: Any?
+    private var inputTimer: Timer?
+    private var startedAt: TimeInterval = 0
     private weak var previousKeyWindow: NSWindow?
     private var previousApp: NSRunningApplication?
     var isRunning: Bool { !windows.isEmpty }
@@ -70,13 +77,15 @@ final class DesktopSaver {
         previousKeyWindow = NSApp.keyWindow
         previousApp = NSWorkspace.shared.frontmostApplication
         windows = presentations.map { screen, image in
-            let window = SaverWindow(contentRect: screen.frame, styleMask: .borderless,
+            let window = SaverWindow(contentRect: screen.frame, styleMask: [.borderless, .nonactivatingPanel],
                                      backing: .buffered, defer: false, screen: screen)
             window.setFrame(screen.frame, display: false)
             window.title = "DynUtils Screen Saver"
             window.isReleasedWhenClosed = false
             window.backgroundColor = .black
-            window.level = .floating
+            // Above the Dock and the menu bar. macOS keeps its lock screen higher still.
+            window.level = .screenSaver
+            window.hidesOnDeactivate = false
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
             window.acceptsMouseMovedEvents = true
             let imageView = NSImageView(frame: CGRect(origin: .zero, size: screen.frame.size))
@@ -88,25 +97,43 @@ final class DesktopSaver {
         }
 
         let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown,
-                                          .mouseMoved, .scrollWheel]
+                                          .mouseMoved, .leftMouseDragged, .rightMouseDragged, .scrollWheel, .flagsChanged]
+        startedAt = ProcessInfo.processInfo.systemUptime
         inputMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [weak self] event in
             let dismissed = MainActor.assumeIsolated {
                 guard let self, self.isRunning else { return false }
-                self.stop(restoreFocus: true)
+                // An event delivered here is new by itself; only the starting click or key is skipped.
+                if Self.inputArrived(idleSeconds: 0, sinceStart: ProcessInfo.processInfo.systemUptime - self.startedAt) {
+                    self.stop(restoreFocus: true)
+                }
                 return true
             }
             return dismissed ? nil : event
         }
+        // Events can still go elsewhere, for example when another app takes the keyboard while this
+        // is showing. The system's idle clock sees all input, so the display is never left covered.
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stopAfterInput() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        inputTimer = timer
 
-        NSApp.activate()
+        // macOS does not let a background app take the front, so the panel takes the keyboard without it.
         for window in windows { window.orderFrontRegardless() }
         let primaryFrame = NSScreen.main?.frame
         (windows.first { $0.frame == primaryFrame } ?? windows.first)?.makeKeyAndOrderFront(nil)
         return true
     }
 
+    private func stopAfterInput() {
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        if Self.inputArrived(idleSeconds: Self.idleSeconds, sinceStart: elapsed) { stop(restoreFocus: true) }
+    }
+
     func stop(restoreFocus: Bool) {
         guard isRunning else { return }
+        inputTimer?.invalidate()
+        inputTimer = nil
         if let inputMonitor {
             NSEvent.removeMonitor(inputMonitor)
             self.inputMonitor = nil
@@ -127,6 +154,6 @@ final class DesktopSaver {
     }
 }
 
-private final class SaverWindow: NSWindow {
+private final class SaverWindow: NSPanel {
     override var canBecomeKey: Bool { true }
 }

@@ -41,7 +41,8 @@ struct SnowSimulationTests {
         stageManagerStripHoldsNoSnow()
         flakesFallSlowlyWithDepth()
         sweepingClearsThePathAndThrowsClumps()
-        print("Passed 36 weather, snow, crafting, and decoration regression checks")
+        screenSaverEndsOnlyAfterNewInput()
+        print("Passed 37 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -696,6 +697,13 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func screenSaverEndsOnlyAfterNewInput() {
+        // Nothing touched since long before it started, then the click that started it, then a later key.
+        precondition(!DesktopSaver.inputArrived(idleSeconds: 300, sinceStart: 5))
+        precondition(!DesktopSaver.inputArrived(idleSeconds: 4.8, sinceStart: 5))
+        precondition(DesktopSaver.inputArrived(idleSeconds: 0.1, sinceStart: 5))
     }
 
     private static func sweepingClearsThePathAndThrowsClumps() {
