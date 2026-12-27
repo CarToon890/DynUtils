@@ -134,10 +134,7 @@ private final class ParticleView: NSView {
             NSColor(srgbRed: 0.96, green: 0.98, blue: 1, alpha: 0.92).cgColor
         ] as CFArray, locations: [0, 0.55, 1]
     )
-    private static let snowColor = NSColor.white.withAlphaComponent(0.84).cgColor
-    private static let snowballColor = NSColor(srgbRed: 0.86, green: 0.94, blue: 1, alpha: 0.94).cgColor
-    private static let bankBodyColor = NSColor(srgbRed: 0.80, green: 0.89, blue: 0.98, alpha: 0.88).cgColor
-    private static let bankRimColor = NSColor(srgbRed: 0.97, green: 0.99, blue: 1, alpha: 0.91).cgColor
+    private static let snowballColor = NSColor(white: 0.92, alpha: 0.97).cgColor
     private static let rainColor = NSColor(srgbRed: 0.67, green: 0.83, blue: 1, alpha: 0.63).cgColor
     private static let drizzleColor = NSColor(srgbRed: 0.67, green: 0.83, blue: 1, alpha: 0.42).cgColor
     private static let splashColor = NSColor(srgbRed: 0.76, green: 0.91, blue: 1, alpha: 1).cgColor
@@ -307,7 +304,7 @@ private final class ParticleView: NSView {
         if style.effect != .off, let frame = window?.frame, bounds.width > 0, bounds.height > 0 {
             let heavy = style.effect == .heavySnow
             let divisor = style.particleDivisor
-            let count = snowing ? particleBudget(base: heavy ? 290 : 185) / divisor : 0
+            let count = snowing ? particleBudget(base: heavy ? 210 : 115) / divisor : 0
             let mouse = NSEvent.mouseLocation
             let cursor = CGPoint(x: mouse.x - frame.minX, y: mouse.y - frame.minY)
             let pointer = bounds.insetBy(dx: -25, dy: -25).contains(cursor) ? cursor : nil
@@ -354,7 +351,7 @@ private final class ParticleView: NSView {
         metalSnow.isHidden = !snowing
         if snowing {
             metalSnow.frame = bounds
-            metalSnow.draw(flakes: snow.flakes, clumps: snow.clumps, size: bounds.size,
+            metalSnow.draw(flakes: snow.flakes, clumps: snow.clumps, time: snow.time, size: bounds.size,
                            scale: window?.backingScaleFactor ?? 2)
         }
         // With the flakes on the GPU, the rest of the canvas is snow banks, which change slowly.
@@ -366,7 +363,7 @@ private final class ParticleView: NSView {
             if snow.banks.contains(where: {
                 point.x >= $0.edge.minX - 40 && point.x <= $0.edge.maxX + 40
                     && point.y >= $0.edge.y - 40 && point.y <= $0.edge.y + 100
-            }) { handledUntil = now + 0.4 }
+            }) { handledUntil = now + 1 } // long enough for thrown snow to land
         }
         lastPointer = mouse
         if craft.visibleBalls != drawnBalls {
@@ -611,8 +608,7 @@ private final class ParticleView: NSView {
         let t = min(age, impact)
         let point = CGPoint(x: origin.x + vx * t, y: origin.y + vy * t - gravity * t * t / 2)
         if age < impact, !style.reduceMotion {
-            context.setFillColor(gray: 1, alpha: 0.9)
-            context.fillEllipse(in: CGRect(x: point.x - 7, y: point.y - 7, width: 14, height: 14))
+            DesktopDecoration.drawCraftBall(SnowCraft.Ball(center: point, radius: 7, rotation: -5 * t), in: context)
         } else if age >= impact {
             drawSparks(in: context, at: point, age: age - impact)
         }
@@ -621,7 +617,7 @@ private final class ParticleView: NSView {
     private func drawSparks(in context: CGContext, at hit: CGPoint, age: CGFloat) {
         guard age < 0.40 else { return }
         context.saveGState()
-        context.setFillColor(NSColor(srgbRed: 0.68, green: 0.86, blue: 1, alpha: 1).cgColor)
+        context.setFillColor(Self.snowballColor)
         context.setAlpha(0.85 * (1 - age / 0.40))
         for p in particles.prefix(11) {
             let x = hit.x + (p.x - 0.5) * 190 * age
@@ -718,11 +714,12 @@ private final class ParticleView: NSView {
     private func drawSnowBanks(in context: CGContext) {
         for bank in snow.banks {
             let base = bank.edge.y
-            let maxDepth = bank.depths.max() ?? 0
+            let depths = bank.contour
+            let maxDepth = depths.max() ?? 0
             guard maxDepth >= 0.45 else { continue }
             let dip = bank.edge.cornerDrop(at: bank.edge.minX)
-            let band = CGRect(x: bank.edge.minX - 1, y: base - dip - 1,
-                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + dip + 2)
+            let band = CGRect(x: bank.edge.minX - 1, y: base - dip - 5,
+                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + dip + 6)
                 .intersection(bounds)
             guard !band.isNull, !band.isEmpty else { continue }
 
@@ -730,27 +727,32 @@ private final class ParticleView: NSView {
             defer { context.restoreGState() }
             omitForeground(on: bank.edge.id, in: band, context: context)
             var column = 0
-            while column < bank.depths.count {
-                guard bank.depths[column] >= 0.45 else {
+            while column < depths.count {
+                guard depths[column] >= 0.45 else {
                     column += 1
                     continue
                 }
                 let start = column
-                while column < bank.depths.count, bank.depths[column] >= 0.45 { column += 1 }
+                while column < depths.count, depths[column] >= 0.45 { column += 1 }
 
                 let left = max(bank.edge.minX, bank.center(of: start) - bank.spacing)
                 let right = min(bank.edge.maxX, bank.center(of: column - 1) + bank.spacing)
                 let contour = CGMutablePath()
-                contour.move(to: CGPoint(x: left, y: base))
-                var previous = CGPoint(x: left, y: base)
-                for index in start...column {
-                    let point = index == column ? CGPoint(x: right, y: base)
-                        : CGPoint(x: bank.center(of: index), y: base + bank.depths[index])
-                    let third = (point.x - previous.x) / 3
-                    contour.addCurve(to: point,
-                                     control1: CGPoint(x: previous.x + third, y: previous.y),
-                                     control2: CGPoint(x: point.x - third, y: point.y))
-                    previous = point
+                let points = [CGPoint(x: left, y: base)]
+                    + (start..<column).map { CGPoint(x: bank.center(of: $0), y: base + depths[$0]) }
+                    + [CGPoint(x: right, y: base)]
+                // Each point's slope follows its neighbours, so the outline has no steps.
+                func slope(_ index: Int) -> CGFloat {
+                    let before = points[max(0, index - 1)], after = points[min(points.count - 1, index + 1)]
+                    return after.x > before.x ? (after.y - before.y) / (after.x - before.x) : 0
+                }
+                contour.move(to: points[0])
+                for index in 1..<points.count {
+                    let from = points[index - 1], to = points[index]
+                    let third = (to.x - from.x) / 3
+                    contour.addCurve(to: to,
+                                     control1: CGPoint(x: from.x + third, y: max(base, from.y + slope(index - 1) * third)),
+                                     control2: CGPoint(x: to.x - third, y: max(base, to.y - slope(index) * third)))
                 }
 
                 // Piles that reach a window corner bend down with it; the underside follows too.
@@ -759,20 +761,29 @@ private final class ParticleView: NSView {
                     && (left < bank.edge.minX + corner || right > bank.edge.maxX - corner)
                 let top = bends ? Self.bend(contour, along: bank.edge) : contour
 
+                context.saveGState()
                 context.addPath(top)
-                if bends {
+                if bends || bank.edge.id != -1 {
+                    // The underside sags a little over the ledge, more where the snow is deep.
                     for x in stride(from: right, to: left, by: -2) {
-                        context.addLine(to: CGPoint(x: x, y: base - bank.edge.cornerDrop(at: x)))
+                        let inset = min(1, min(x - left, right - x) / 14)
+                        let sag = bank.edge.id == -1 ? 0
+                            : min(3.5, bank.depth(at: x, in: depths) * 0.28) * inset * (0.72 + 0.28 * sin((x - bank.edge.minX) / 31))
+                        context.addLine(to: CGPoint(x: x, y: base - bank.edge.cornerDrop(at: x) - sag))
                     }
                     context.addLine(to: CGPoint(x: left, y: base - bank.edge.cornerDrop(at: left)))
                 }
                 context.closePath()
-                context.setFillColor(Self.bankBodyColor)
-                context.fillPath()
-                context.addPath(top)
-                context.setStrokeColor(Self.bankRimColor)
-                context.setLineWidth(0.85)
-                context.strokePath()
+                context.clip()
+                context.setAlpha(0.97)
+                if let grain = DesktopDecoration.snowGrain {
+                    // Tiles start at the ledge, so the grain travels with its window.
+                    context.draw(grain, in: CGRect(x: bank.edge.minX, y: base, width: 96, height: 96), byTiling: true)
+                } else {
+                    context.setFillColor(Self.snowballColor)
+                    context.fill(band)
+                }
+                context.restoreGState()
             }
         }
     }
@@ -800,17 +811,30 @@ private final class ParticleView: NSView {
     }
 
     private func drawFallingSnow(in context: CGContext) {
-        context.setFillColor(Self.snowColor)
+        // Same bent grain as MetalSnowLayer.
+        context.saveGState()
+        context.setStrokeColor(.white)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
         for flake in snow.flakes {
-            let diameter = flake.radius * 2
-            context.fillEllipse(in: CGRect(x: flake.position.x - flake.radius, y: flake.position.y - flake.radius,
-                                           width: diameter, height: diameter))
+            let r = flake.radius, bend = flake.bend * r
+            let turn = CGAffineTransform(translationX: flake.position.x, y: flake.position.y)
+                .rotated(by: flake.angle(at: snow.time))
+            context.setAlpha(flake.opacity)
+            context.setLineWidth(r * 1.4)
+            context.addLines(between: [CGPoint(x: -0.62 * r, y: -bend / 2), CGPoint(x: 0, y: bend),
+                                       CGPoint(x: 0.62 * r, y: -bend / 2)].map { $0.applying(turn) })
+            context.strokePath()
         }
+        context.restoreGState()
         context.setFillColor(Self.snowballColor)
         for clump in snow.clumps {
             let radius = clump.radius
-            context.fillEllipse(in: CGRect(x: clump.position.x - radius, y: clump.position.y - radius,
-                                           width: radius * 2, height: radius * 1.45))
+            var turn = CGAffineTransform(translationX: clump.position.x, y: clump.position.y).rotated(by: clump.phase)
+            context.addPath(CGPath(ellipseIn: CGRect(x: -radius * 1.08, y: -radius * 0.92,
+                                                     width: radius * 2.16, height: radius * 1.84),
+                                   transform: &turn))
+            context.fillPath()
         }
     }
 

@@ -32,7 +32,10 @@ struct SnowBank {
         edge.minX + (CGFloat(index) + 0.5) * spacing
     }
 
-    func depth(at x: CGFloat) -> CGFloat {
+    func depth(at x: CGFloat) -> CGFloat { depth(at: x, in: depths) }
+
+    /// Reads between the columns of `depths`, which may be this bank's `contour`.
+    func depth(at x: CGFloat, in depths: [CGFloat]) -> CGFloat {
         let column = min(CGFloat(depths.count - 1), max(0, (x - edge.minX) / spacing - 0.5))
         let left = Int(column)
         let fraction = column - CGFloat(left)
@@ -42,6 +45,32 @@ struct SnowBank {
     mutating func deposit(_ mass: CGFloat, at x: CGFloat) {
         let index = min(depths.count - 1, max(0, Int((x - edge.minX) / spacing)))
         depths[index] += mass / spacing
+    }
+
+    /// Heaps snow over a few columns without passing `maximum`. Returns what did not fit.
+    mutating func heap(_ mass: CGFloat, at x: CGFloat, maximum: CGFloat) -> CGFloat {
+        let middle = Int(floor((x - edge.minX) / spacing))
+        var left = mass
+        for (offset, share) in [(0, 0.34), (-1, 0.22), (1, 0.22), (-2, 0.11), (2, 0.11)] {
+            let index = middle + offset
+            guard depths.indices.contains(index) else { continue }
+            let added = min(mass * share, max(0, maximum - depths[index]) * spacing)
+            depths[index] += added / spacing
+            left -= added
+        }
+        return max(0, left)
+    }
+
+    /// The outline to draw: depths averaged with their neighbours, so single flakes do not show as steps.
+    var contour: [CGFloat] {
+        var smooth = depths
+        for _ in 0..<4 {
+            let old = smooth
+            for index in old.indices {
+                smooth[index] = (old[max(0, index - 1)] + 2 * old[index] + old[min(old.count - 1, index + 1)]) / 4
+            }
+        }
+        return smooth
     }
 
     mutating func melt(_ amount: CGFloat, near x: CGFloat? = nil) {
@@ -231,7 +260,8 @@ struct SnowBank {
         return overflow
     }
 
-    mutating func sweep(from: CGPoint, to: CGPoint, capacity: CGFloat = .infinity, radius: CGFloat = 21) -> (x: CGFloat, height: CGFloat, mass: CGFloat)? {
+    /// `plow` clears whole columns, as a hand dragged through the snow does. Otherwise only the surface near the path is taken.
+    mutating func sweep(from: CGPoint, to: CGPoint, capacity: CGFloat = .infinity, radius: CGFloat = 21, plow: Bool = false) -> (x: CGFloat, height: CGFloat, mass: CGFloat)? {
         let dx = to.x - from.x
         let dy = to.y - from.y
         let distance = hypot(dx, dy)
@@ -250,9 +280,11 @@ struct SnowBank {
             let x = center(of: index)
             let y = edge.y + depths[index]
             let t = min(1, max(0, ((x - from.x) * dx + (y - from.y) * dy) / (distance * distance)))
-            let separation = hypot(x - from.x - t * dx, y - from.y - t * dy)
+            let pathY = from.y + t * dy
+            let nearest = plow ? min(y, max(edge.y, pathY)) : y
+            let separation = hypot(x - from.x - t * dx, nearest - pathY)
             guard separation < radius else { continue }
-            let available = depths[index] * (1 - separation / radius) * min(0.6, distance / 21) * spacing
+            let available = depths[index] * (1 - separation / radius) * min(plow ? 0.8 : 0.6, distance / (plow ? 12 : 21)) * spacing
             let taken = min(available, capacity - mass)
             guard taken > 0 else { break }
             let amount = taken / spacing
@@ -313,6 +345,15 @@ struct SnowSimulation {
         let phase: CGFloat
         var mass: CGFloat = 0
         var wall: WallContact?
+
+        // Small flakes read as further away: slower and fainter.
+        var opacity: CGFloat { min(0.92, 0.25 + radius * 0.4) }
+        // How far the middle of the flake is pushed out, as a share of its radius.
+        var bend: CGFloat { 0.22 + 0.2 * sin(phase * 5) }
+
+        func angle(at time: CGFloat) -> CGFloat { phase + time * 0.7 * sin(phase * 3) }
+
+        func fallSpeed(heavy: Bool) -> CGFloat { radius * (heavy ? 28 : 20) }
     }
 
     private(set) var banks: [SnowBank] = []
@@ -323,7 +364,10 @@ struct SnowSimulation {
     private var coveredLedges: [Int: [ClosedRange<CGFloat>]] = [:]
     private var walls: [DesktopSnowWall] = []
     private var previousPointer: CGPoint?
-    private var time: CGFloat = 0
+    // Swept snow waiting to be thrown up as a clump.
+    private var puff: CGFloat = 0
+    private var sweptDistance: CGFloat = 0
+    private(set) var time: CGFloat = 0
 
     mutating func sync(width: CGFloat, ground: Bool, ledges: [DesktopEdge],
                        coveredLedges: [Int: [ClosedRange<CGFloat>]] = [:], walls: [DesktopSnowWall] = [],
@@ -418,15 +462,28 @@ struct SnowSimulation {
         time += dt
         if let from = previousPointer, let pointer, hypot(pointer.x - from.x, pointer.y - from.y) < 340 {
             for index in banks.indices {
-                guard let swept = banks[index].sweep(from: from, to: pointer) else { continue }
+                guard let swept = banks[index].sweep(from: from, to: pointer, plow: true) else { continue }
                 let edge = banks[index].edge
-                if !(edge.minX...edge.maxX).contains(swept.x), clumps.count < 160 {
-                    emit(mass: swept.mass, x: swept.x < edge.minX ? edge.minX - 1 : edge.maxX + 1,
-                         y: swept.height, speed: min(105, max(-105, (pointer.x - from.x) * 4)), rise: 15)
-                } else if abs(pointer.x - from.x) < 1, clumps.count < 160 {
-                    emit(mass: swept.mass, x: swept.x, y: swept.height + 1, speed: wind * 32, rise: 42)
+                let across = pointer.x - from.x
+                // Most of the snow is pushed ahead into a mound. The rest, and what the mound cannot hold, flies up.
+                if abs(across) >= 1, (edge.minX...edge.maxX).contains(swept.x) {
+                    let cap = CGFloat(edge.id == -1 ? limits.ground : limits.surfaces)
+                    puff += swept.mass * 0.3 + banks[index].heap(swept.mass * 0.7, at: swept.x, maximum: cap)
                 } else {
-                    banks[index].deposit(swept.mass, at: swept.x)
+                    puff += swept.mass
+                }
+                // One clump for about every 14 pt of travel. Snow beyond what they carry blows away as powder.
+                puff = min(puff, 180)
+                sweptDistance = min(56, sweptDistance + hypot(across, pointer.y - from.y))
+                let speed = min(110, max(-110, across / max(dt, 0.001) * 0.12)) + wind * 32
+                while sweptDistance >= 14, puff >= 4, clumps.count < 160 {
+                    let share = CGFloat.random(in: 0...1)
+                    let mass = min(puff, 4 + 90 * share * share)
+                    puff -= mass
+                    sweptDistance -= 14
+                    emit(mass: mass, x: min(edge.maxX, max(edge.minX, pointer.x)) + CGFloat.random(in: -10...10),
+                         y: swept.height + CGFloat.random(in: 1...6),
+                         speed: speed + CGFloat.random(in: -45...45), rise: CGFloat.random(in: 50...150))
                 }
             }
         }
@@ -470,13 +527,14 @@ struct SnowSimulation {
         }
         for index in flakes.indices {
             var flake = flakes[index]
-            let targetX = wind * 83 + sin(time * 1.9 + flake.phase) * 23
-            let terminal = (heavy ? 113.0 : 78.0) * (0.66 + flake.radius * 0.19)
+            let terminal = flake.fallSpeed(heavy: heavy)
+            let targetX = wind * terminal + sin(time * 0.6 + flake.phase) * 6
             if flake.wall == nil {
                 flake.velocity.dx += (targetX - flake.velocity.dx) * min(1, dt * 1.8)
-                flake.velocity.dy = max(-terminal, flake.velocity.dy - 140 * dt)
+                flake.velocity.dy = max(-terminal, flake.velocity.dy - 60 * dt)
             }
-            if moveFlake(&flake, dt: dt, mass: flake.radius * (heavy ? 2.6 : 2.1))
+            // Few, slow flakes: each carries enough snow to keep the banks growing at a visible rate.
+            if moveFlake(&flake, dt: dt, mass: flake.radius * (heavy ? 14 : 11.4))
                 || flake.position.y < -9 || flake.position.x < -120 || flake.position.x > size.width + 120 {
                 flake = newFlake(in: size, heavy: heavy, spread: false)
             }
@@ -546,7 +604,9 @@ struct SnowSimulation {
                 let point = CGPoint(x: side, y: start.y)
                 if (wall.bounds.minY...wall.bounds.maxY).contains(start.y), !wall.covered(at: point) {
                     start = point
-                    flake.velocity.dy = -43 + (flake.velocity.dy + 43) * exp(-7 * dt)
+                    // Slower than the same flake falls in open air.
+                    let slide = min(43, flake.radius * 14)
+                    flake.velocity.dy = -slide + (flake.velocity.dy + slide) * exp(-7 * dt)
                     let end = CGPoint(x: side, y: start.y + flake.velocity.dy * dt)
                     if end.y >= wall.bounds.minY, !wall.covered(at: end) {
                         flake.wall = contact
@@ -562,7 +622,7 @@ struct SnowSimulation {
             if deposit(from: start, to: collision.point, mass: mass) { return true }
             flake.wall = collision.contact
             flake.position = collision.point
-            flake.velocity = CGVector(dx: 0, dy: -min(46, max(18, abs(flake.velocity.dy) * 0.46)))
+            flake.velocity = CGVector(dx: 0, dy: -min(46, max(8, abs(flake.velocity.dy) * 0.46)))
             return false
         }
 
@@ -593,14 +653,15 @@ struct SnowSimulation {
 
     private func newFlake(in size: CGSize, heavy: Bool, spread: Bool) -> Flake {
         let y = spread ? CGFloat.random(in: 0...size.height) : size.height + CGFloat.random(in: 4...70)
-        return Flake(position: CGPoint(x: CGFloat.random(in: -52...(size.width + 52)), y: y),
-                     velocity: CGVector(dx: 0, dy: heavy ? -70 : -48),
-                     radius: CGFloat.random(in: 0.68...(heavy ? 2.75 : 2.35)), phase: CGFloat.random(in: 0...(.pi * 2)))
+        var flake = Flake(position: CGPoint(x: CGFloat.random(in: -52...(size.width + 52)), y: y), velocity: .zero,
+                          radius: CGFloat.random(in: 0.9...(heavy ? 1.9 : 1.65)), phase: CGFloat.random(in: 0...(.pi * 2)))
+        flake.velocity.dy = -flake.fallSpeed(heavy: heavy)
+        return flake
     }
 
     private mutating func emit(mass: CGFloat, x: CGFloat, y: CGFloat, speed: CGFloat, rise: CGFloat) {
         guard clumps.count < 160 else { return }
         clumps.append(Flake(position: CGPoint(x: x, y: y), velocity: CGVector(dx: speed, dy: rise),
-                            radius: min(5, 0.8 + sqrt(mass) * 0.35), phase: 0, mass: mass))
+                            radius: min(5, 0.8 + sqrt(mass) * 0.35), phase: CGFloat.random(in: 0...(.pi * 2)), mass: mass))
     }
 }

@@ -39,7 +39,9 @@ struct SnowSimulationTests {
         flakesLandOnTheRoundedCorner()
         originalWallpaperSurvivesSaving()
         stageManagerStripHoldsNoSnow()
-        print("Passed 34 weather, snow, crafting, and decoration regression checks")
+        flakesFallSlowlyWithDepth()
+        sweepingClearsThePathAndThrowsClumps()
+        print("Passed 36 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -694,6 +696,49 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func sweepingClearsThePathAndThrowsClumps() {
+        var snow = SnowSimulation()
+        let size = CGSize(width: 600, height: 400)
+        let ledge = DesktopEdge(minX: 100, maxX: 500, y: 200, id: 1)
+        snow.sync(width: size.width, ground: false, ledges: [ledge])
+        for x in stride(from: 103.5, to: 500, by: 7) {
+            snow.deposit(from: CGPoint(x: x, y: 230), to: CGPoint(x: x, y: 199), mass: 63)
+        }
+        func total() -> CGFloat {
+            snow.banks.reduce(0) { $0 + $1.depths.reduce(0, +) * $1.spacing } + snow.clumps.reduce(0) { $0 + $1.mass }
+        }
+        func step(_ pointer: CGPoint?) {
+            snow.advance(dt: 1.0 / 60, size: size, count: 0, heavy: false, limits: .standard, wind: 0, pointer: pointer)
+        }
+        step(nil)
+        let before = total()
+        var most = 0
+        var highest: CGFloat = 0
+        for x in stride(from: 180.0, through: 400, by: 10) {
+            step(CGPoint(x: x, y: 206))
+            most = max(most, snow.clumps.count)
+        }
+        // The path is cleared, and no snow is invented.
+        precondition(snow.banks[0].depth(at: 300) < 2 && total() <= before)
+        for _ in 0..<20 { step(nil); highest = max(highest, snow.clumps.map(\.position.y).max() ?? 0) }
+        precondition(most >= 6 && highest > 215 && highest < 270)
+        precondition(snow.banks[0].depths.allSatisfy { $0 <= 12.001 })
+    }
+
+    private static func flakesFallSlowlyWithDepth() {
+        for heavy in [false, true] {
+            var snow = SnowSimulation()
+            let size = CGSize(width: 800, height: 900)
+            for _ in 0..<90 {
+                snow.advance(dt: 1.0 / 30, size: size, count: 100, heavy: heavy, limits: .standard, wind: 0, pointer: nil)
+            }
+            precondition(snow.flakes.count == 100)
+            let bySize = snow.flakes.sorted { $0.radius < $1.radius }
+            precondition(bySize.allSatisfy { (17...54).contains(-$0.velocity.dy) && abs($0.velocity.dx) <= 6.1 })
+            precondition(bySize[0].velocity.dy > bySize[99].velocity.dy && bySize[0].opacity < bySize[99].opacity)
+        }
     }
 
     private static func stageManagerStripHoldsNoSnow() {
