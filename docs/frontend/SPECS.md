@@ -19,6 +19,7 @@
 - บันทึก desired scene และ applied scene แยกกัน อ้าง display ID ที่ระบบให้แบบทนการสลับลำดับจอ ใช้ค่า default สำหรับจอใหม่และคืนค่า override เมื่อจอเดิมกลับมา
 - เลือก Apply to this display หรือ All displays กรณีสำเร็จบางจอแสดงผลทีละจอพร้อม Retry; ถ้า macOS ปฏิเสธอย่าบันทึกผลลัพธ์ว่า applied
 - ใช้ wallpaper integration ที่พิสูจน์ได้บน target macOS ด้วยต้นแบบ วอลเปเปอร์ระบบกับ layer เอฟเฟกต์แยก lifecycle กัน การ quit ต้องปิด layer; ถ้าผู้ใช้เปลี่ยนภาพจาก System Settings ให้เคารพในโหมด manual
+- จำภาพเดิมของผู้ใช้แยกตามจอและคืนได้แม้เปิดแอปใหม่หรือสลับฉากแล้ว ฉากของแอปไม่นับเป็นภาพเดิม วอลเปเปอร์ default ของ macOS คืนได้เป็นภาพนิ่งเท่านั้น ให้เตือนก่อน Apply และหลังคืนค่าให้มีปุ่มเปิดหน้า Wallpaper ใน System Settings
 - ผ่านเมื่อถอดจอระหว่าง Apply, restart App, sleep/wake และเปลี่ยนภาพจาก System Settings แล้ว state สอดคล้องกับภาพที่แสดง
 
 ## FE-04 · Time, season, random, weather และ effect matching · P1/P2 · R3/R5
