@@ -15,6 +15,7 @@ final class WeatherOverlay: NSObject {
         var wind: Double
         var reduceMotion: Bool
         var lowPower: Bool
+        var halfRate = false
         var rainbow: Bool
         var lightning: Bool
         var groundSnow: Bool
@@ -27,7 +28,7 @@ final class WeatherOverlay: NSObject {
         var visit: DesktopVisit?
         var aboveWindows: Bool
 
-        var preferredFPS: Float { lowPower || reduceMotion ? 30 : 60 }
+        var preferredFPS: Float { halfRate || reduceMotion ? 30 : 60 }
         var particleDivisor: Int { reduceMotion ? 3 : (lowPower ? 2 : 1) }
     }
 
@@ -369,7 +370,7 @@ private final class ParticleView: NSView {
                            scale: window?.backingScaleFactor ?? 2)
         }
         // With the flakes on the GPU, the rest of the canvas is snow banks, which change slowly.
-        // Look for changes to it 3 times a second unless something on it is moving quickly: windows, balls, or
+        // Look for changes to it 3 times a second, or half that when saving power, unless something on it is moving quickly: windows, balls, or
         // snow under a moving pointer (which pushes it without any button held).
         let mouse = NSEvent.mouseLocation
         if mouse != lastPointer, let origin = window?.frame.origin {
@@ -386,7 +387,7 @@ private final class ParticleView: NSView {
         }
         let busy = !snowing || style.visit != nil || style.props.contains(.snowman) || now < followWindowsUntil
             || now < handledUntil || NSEvent.pressedMouseButtons & 1 != 0
-        if busy || now - lastCanvasCheck >= 0.3 {
+        if busy || now - lastCanvasCheck >= (style.lowPower ? 0.6 : 0.3) {
             lastCanvasCheck = now
             if busy || canvasIsStale { needsDisplay = true }
         }

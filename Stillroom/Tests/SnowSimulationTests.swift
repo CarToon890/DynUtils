@@ -33,7 +33,7 @@ struct SnowSimulationTests {
         rainMeltsExistingSnowWithoutClearingIt()
         foliageStaysOnItsSurfaceAndCanBeSwept()
         rainSplashesAndRunsOffToLowerSurfaces()
-        batterySaverDefaultsOffAndPersists()
+        powerSavingFollowsTheChosenMode()
         dockLedgeComesFromReservedScreenSpace()
         windowLedgesFollowRoundedCorners()
         flakesLandOnTheRoundedCorner()
@@ -691,15 +691,28 @@ struct SnowSimulationTests {
         snow.advance(dt: 1.0 / 30, size: size, count: 0, heavy: false, limits: .standard,
                      wind: wind, pointer: pointer)
     }
-    private static func batterySaverDefaultsOffAndPersists() {
+    private static func powerSavingFollowsTheChosenMode() {
         var preferences = Preferences()
         let encoder = JSONEncoder()
         let decoder = JSONDecoder()
         let legacy = try! encoder.encode(preferences)
-        precondition(!(try! decoder.decode(Preferences.self, from: legacy)).batterySaver)
-        preferences.batterySaver = true
-        let saved = try! encoder.encode(preferences)
-        precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+        precondition((try! decoder.decode(Preferences.self, from: legacy)).powerSaving == .automatic)
+        // The switch of earlier versions, when it was on.
+        var old = try! JSONSerialization.jsonObject(with: legacy) as! [String: Any]
+        old["weatherBatterySaver"] = true
+        let on = try! decoder.decode(Preferences.self, from: JSONSerialization.data(withJSONObject: old))
+        precondition(on.powerSaving == .always && !on.keepsFullFrameRate)
+        preferences.powerSaving = .never
+        preferences.keepsFullFrameRate = true
+        let saved = try! decoder.decode(Preferences.self, from: encoder.encode(preferences))
+        precondition(saved.powerSaving == .never && saved.keepsFullFrameRate)
+
+        func active(_ mode: PowerSaving, battery: Bool = false, low: Bool = false, hot: Bool = false) -> Bool {
+            mode.isActive(onBattery: battery, lowPowerMode: low, hot: hot)
+        }
+        precondition(!active(.automatic) && active(.automatic, battery: true))
+        precondition(active(.automatic, low: true) && active(.automatic, hot: true))
+        precondition(active(.always) && !active(.never, battery: true, low: true, hot: true))
     }
 
     private static func banksRepaintOnlyWhenTheyLookDifferent() {
