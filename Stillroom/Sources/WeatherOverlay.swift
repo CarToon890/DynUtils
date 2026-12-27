@@ -34,6 +34,9 @@ final class WeatherOverlay: NSObject {
 
     private let window: NSWindow
     private let renderer: ParticleView
+    // Snow hangs over the face of a window, so with the effects behind windows its banks need a layer
+    // in front. It holds nothing else, and is on screen only while there is such a bank to show.
+    private let frontWindow: NSWindow
     var hasDeposits: Bool { renderer.hasDeposits }
     var savedSnow: SavedSnow { renderer.savedSnow }
 
@@ -44,16 +47,23 @@ final class WeatherOverlay: NSObject {
                           backing: .buffered, defer: false, screen: screen)
         renderer = ParticleView(frame: NSRect(origin: .zero, size: screen.frame.size), style: style,
                                 onSnowman: onSnowman)
+        frontWindow = NSWindow(contentRect: screen.frame, styleMask: .borderless,
+                               backing: .buffered, defer: true, screen: screen)
         super.init()
-        window.setFrame(screen.frame, display: false)
-        window.isReleasedWhenClosed = false
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = false
-        window.ignoresMouseEvents = true
-        window.hidesOnDeactivate = false
+        for window in [window, frontWindow] {
+            window.setFrame(screen.frame, display: false)
+            window.isReleasedWhenClosed = false
+            window.isOpaque = false
+            window.backgroundColor = .clear
+            window.hasShadow = false
+            window.ignoresMouseEvents = true
+            window.hidesOnDeactivate = false
+            window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        }
         window.level = Self.level(aboveWindows: style.aboveWindows)
-        window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        frontWindow.level = Self.level(aboveWindows: true)
+        frontWindow.contentView = renderer.front
+        renderer.onFront = { [weak self] _ in self?.refreshFront() }
         renderer.treeFloor = max(0, screen.visibleFrame.minY - screen.frame.minY)
         window.contentView = renderer
         NotificationCenter.default.addObserver(
@@ -64,7 +74,9 @@ final class WeatherOverlay: NSObject {
     }
 
     func update(screen: NSScreen, style: Style) {
-        if window.frame != screen.frame { window.setFrame(screen.frame, display: true) }
+        for window in [window, frontWindow] where window.frame != screen.frame {
+            window.setFrame(screen.frame, display: true)
+        }
         if style.aboveWindows != renderer.style.aboveWindows {
             window.level = Self.level(aboveWindows: style.aboveWindows)
         }
@@ -92,13 +104,23 @@ final class WeatherOverlay: NSObject {
     func suspend() {
         renderer.stop()
         window.orderOut(nil)
+        refreshFront()
     }
 
     func close() {
         NotificationCenter.default.removeObserver(self)
         renderer.stop()
-        window.orderOut(nil)
-        window.close()
+        for window in [window, frontWindow] {
+            window.orderOut(nil)
+            window.close()
+        }
+    }
+
+    // Goes away whenever drawing stops, so its snow is never left behind by a window that moves.
+    private func refreshFront() {
+        let shown = renderer.hasFront && renderer.isRunning
+        guard shown != frontWindow.isVisible else { return }
+        if shown { frontWindow.orderFrontRegardless() } else { frontWindow.orderOut(nil) }
     }
 
     @objc private func visibilityChanged() {
@@ -108,6 +130,19 @@ final class WeatherOverlay: NSObject {
         } else {
             renderer.stop()
         }
+        refreshFront()
+    }
+}
+
+/// Draws the window banks of its `ParticleView`, in front of the windows.
+@MainActor
+private final class FrontBankView: NSView {
+    weak var source: ParticleView?
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        context.clear(dirtyRect)
+        source?.drawFrontBanks(in: context)
     }
 }
 
@@ -213,12 +248,12 @@ private final class ParticleView: NSView {
                 snowman = nil
                 appliedSnowmanLayout = nil
             }
-            needsDisplay = true
+            repaint()
         }
     }
 
     var treeFloor: CGFloat = 0 {
-        didSet { if oldValue != treeFloor { needsDisplay = true } }
+        didSet { if oldValue != treeFloor { repaint() } }
     }
 
     private var snowing: Bool { style.effect == .snow || style.effect == .heavySnow }
@@ -235,6 +270,19 @@ private final class ParticleView: NSView {
     private var drawnForeground: [Int: [CGRect]] = [:]
     private var drewMaterials = false
     private var drawnBalls: [SnowCraft.Ball] = []
+
+    let front = FrontBankView()
+    var onFront: (Bool) -> Void = { _ in }
+    private(set) var hasFront = false {
+        didSet { if oldValue != hasFront { onFront(hasFront) } }
+    }
+    var isRunning: Bool { frameLink != nil }
+
+    /// Both canvases show the same snow, so they are always painted together.
+    private func repaint() {
+        needsDisplay = true
+        front.needsDisplay = true
+    }
     private var lastPointer = CGPoint.zero
     private var handledUntil: TimeInterval = 0
 
@@ -242,6 +290,7 @@ private final class ParticleView: NSView {
         self.style = style
         self.onSnowman = onSnowman
         super.init(frame: frame)
+        front.source = self
         materials.select(style.effect)
         if let metalSnow {
             wantsLayer = true
@@ -359,8 +408,14 @@ private final class ParticleView: NSView {
                               wind: CGFloat(style.wind), pointer: pressing ? nil : pointer, snow: &snow)
             if let snowmanUpdate { onSnowman(snowmanUpdate) }
         }
+        let fronted = style.effect != .off && !style.aboveWindows
+            && snow.banks.contains { $0.edge.isWindow && $0.depths.contains { $0 >= 0.45 } }
+        if fronted != hasFront {
+            hasFront = fronted
+            repaint()
+        }
         guard let metalSnow else {
-            needsDisplay = true
+            repaint()
             return
         }
         metalSnow.isHidden = !snowing
@@ -389,7 +444,7 @@ private final class ParticleView: NSView {
             || now < handledUntil || NSEvent.pressedMouseButtons & 1 != 0
         if busy || now - lastCanvasCheck >= (style.lowPower ? 0.6 : 0.3) {
             lastCanvasCheck = now
-            if busy || canvasIsStale { needsDisplay = true }
+            if busy || canvasIsStale { repaint() }
         }
     }
 
@@ -652,8 +707,8 @@ private final class ParticleView: NSView {
         context.restoreGState()
     }
 
-    private func omitForeground(on edgeID: Int, in region: CGRect, context: CGContext) {
-        guard style.aboveWindows else { return }
+    private func omitForeground(on edgeID: Int, in region: CGRect, context: CGContext, inFront: Bool = false) {
+        guard style.aboveWindows || inFront else { return }
         for window in foregroundWindows[edgeID] ?? [] {
             let covered = region.intersection(window)
             guard !covered.isNull, !covered.isEmpty else { continue }
@@ -668,7 +723,7 @@ private final class ParticleView: NSView {
         for patch in materials.puddles {
             guard let edge = materials.surfaces[patch.edgeID] else { continue }
             let x = edge.minX + (edge.maxX - edge.minX) * patch.offset
-            let y = edge.y - edge.cornerDrop(at: x) + snow.depth(at: x, on: edge.id)
+            let y = snow.surface(at: x, of: edge)
             let width = 6 + patch.water * 15
             let region = CGRect(x: x - width / 2, y: y, width: width, height: 1.2 + patch.water * 1.3)
             context.saveGState()
@@ -680,7 +735,7 @@ private final class ParticleView: NSView {
         }
         for leaf in materials.litter where leaf.missing == 0 {
             let x = leaf.x
-            let y = leaf.edge.y - leaf.edge.cornerDrop(at: x) + snow.depth(at: x, on: leaf.edge.id) + leaf.layer + 1.5
+            let y = snow.surface(at: x, of: leaf.edge) + leaf.layer + 1.5
             context.saveGState()
             omitForeground(on: leaf.edge.id, in: CGRect(x: x - 18, y: y - 12, width: 36, height: 26), context: context)
             drawFoliage(leaf.particle, at: CGPoint(x: x, y: y), wet: leaf.wetness, in: context)
@@ -738,20 +793,29 @@ private final class ParticleView: NSView {
         drawnBanks = snow.banks.map { ($0.edge, $0.contour) }
         drawnForeground = foregroundWindows
         drewMaterials = !materials.isEmpty
-        for (bank, drawn) in zip(snow.banks, drawnBanks) {
+        draw(snow.banks.filter { !hasFront || !$0.edge.isWindow }, in: context)
+    }
+
+    func drawFrontBanks(in context: CGContext) {
+        guard hasFront else { return }
+        draw(snow.banks.filter(\.edge.isWindow), in: context, inFront: true)
+    }
+
+    private func draw(_ banks: [SnowBank], in context: CGContext, inFront: Bool = false) {
+        for bank in banks {
             let base = bank.edge.y
-            let depths = drawn.contour
+            let depths = bank.contour
             let maxDepth = depths.max() ?? 0
             guard maxDepth >= 0.45 else { continue }
             let dip = bank.edge.cornerDrop(at: bank.edge.minX)
-            let band = CGRect(x: bank.edge.minX - 1, y: base - dip - 5,
-                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + dip + 6)
+            let band = CGRect(x: bank.edge.minX - 1, y: base - dip - 7,
+                              width: bank.edge.maxX - bank.edge.minX + 2, height: maxDepth + dip + 8)
                 .intersection(bounds)
             guard !band.isNull, !band.isEmpty else { continue }
 
             context.saveGState()
             defer { context.restoreGState() }
-            omitForeground(on: bank.edge.id, in: band, context: context)
+            omitForeground(on: bank.edge.id, in: band, context: context, inFront: inFront)
             var column = 0
             while column < depths.count {
                 guard depths[column] >= 0.45 else {
@@ -764,9 +828,11 @@ private final class ParticleView: NSView {
                 let left = max(bank.edge.minX, bank.center(of: start) - bank.spacing)
                 let right = min(bank.edge.maxX, bank.center(of: column - 1) + bank.spacing)
                 let contour = CGMutablePath()
-                let points = [CGPoint(x: left, y: base)]
+                // Only a pile that stops short of a rounded corner thins out to nothing.
+                let rounded = bank.edge.radius > 0
+                let points = [CGPoint(x: left, y: base + (rounded && start == 0 ? depths[start] : 0))]
                     + (start..<column).map { CGPoint(x: bank.center(of: $0), y: base + depths[$0]) }
-                    + [CGPoint(x: right, y: base)]
+                    + [CGPoint(x: right, y: base + (rounded && column == depths.count ? depths[column - 1] : 0))]
                 // Each point's slope follows its neighbours, so the outline has no steps.
                 func slope(_ index: Int) -> CGFloat {
                     let before = points[max(0, index - 1)], after = points[min(points.count - 1, index + 1)]
@@ -781,55 +847,74 @@ private final class ParticleView: NSView {
                                      control2: CGPoint(x: to.x - third, y: max(base, to.y - slope(index) * third)))
                 }
 
-                // Piles that reach a window corner bend down with it; the underside follows too.
+                // Piles that reach a rounded corner curl over it; the underside follows the corner up to the lip.
                 let corner = bank.edge.radius
-                let bends = bank.edge.cornerDrop(at: bank.edge.minX) > 0
-                    && (left < bank.edge.minX + corner || right > bank.edge.maxX - corner)
-                let top = bends ? Self.bend(contour, along: bank.edge) : contour
+                let leftCrown = left < bank.edge.minX + corner ? bank.crown(right: false, in: depths) : nil
+                let rightCrown = right > bank.edge.maxX - corner ? bank.crown(right: true, in: depths) : nil
+                let bends = corner > 0 && (left < bank.edge.minX + corner || right > bank.edge.maxX - corner)
+                let lipStart = max(left, bank.edge.minX + (leftCrown?.inset ?? 0))
+                let lipEnd = max(lipStart, min(right, bank.edge.maxX - (rightCrown?.inset ?? 0)))
+                func crown(at x: CGFloat) -> SnowBank.Crown? { x < bank.edge.minX + bank.edge.maxX - x ? leftCrown : rightCrown }
 
                 context.saveGState()
-                context.addPath(top)
+                context.addPath(bends ? Self.bend(contour, on: bank, from: lipStart, to: lipEnd, crown: crown) : contour)
                 if bends || bank.edge.id != -1 {
-                    // The underside sags a little over the ledge, more where the snow is deep.
-                    for x in stride(from: right, to: left, by: -2) {
-                        let inset = min(1, min(x - left, right - x) / 14)
-                        let sag = bank.edge.id == -1 ? 0
-                            : min(3.5, bank.depth(at: x, in: depths) * 0.28) * inset * (0.72 + 0.28 * sin((x - bank.edge.minX) / 31))
-                        context.addLine(to: CGPoint(x: x, y: base - bank.edge.cornerDrop(at: x) - sag))
+                    // macOS reserves 1 pt more than the Dock covers, so its snow sits that much lower.
+                    let gap: CGFloat = bank.edge.isDock ? 1 : 0
+                    for x in stride(from: lipEnd, through: lipStart, by: -1) {
+                        let inset = min(x - lipStart, lipEnd - x)
+                        let depth = bank.depth(at: x, in: depths)
+                        // A pile swept away in the middle has a plain end there.
+                        let curled = x - lipStart < lipEnd - x ? lipStart < bank.edge.minX + corner : lipEnd > bank.edge.maxX - corner
+                        let under = if curled, let crown = crown(at: x) {
+                            bank.underside(at: x, inset: inset, depth: depth, crown: crown)
+                        } else {
+                            bank.edge.cornerDrop(at: x) + bank.overhang(at: x, depth: depth) * min(1, inset / 14)
+                        }
+                        context.addLine(to: CGPoint(x: x, y: base - under - gap))
                     }
-                    context.addLine(to: CGPoint(x: left, y: base - bank.edge.cornerDrop(at: left)))
                 }
                 context.closePath()
                 context.clip()
                 context.setAlpha(0.97)
+                // Shows through where two tiles meet, which otherwise can leave a dark pixel.
+                context.setFillColor(CGColor(gray: 0.92, alpha: 1))
+                context.fill(band)
                 if let grain = DesktopDecoration.snowGrain {
                     // Tiles start at the ledge, so the grain travels with its window.
                     context.draw(grain, in: CGRect(x: bank.edge.minX, y: base, width: DesktopDecoration.grainSize.width, height: DesktopDecoration.grainSize.height), byTiling: true)
-                } else {
-                    context.setFillColor(Self.snowballColor)
-                    context.fill(band)
                 }
                 context.restoreGState()
             }
         }
     }
 
-    // Flattens the outline into short segments and lowers each point by the corner under it.
-    private static func bend(_ path: CGPath, along edge: DesktopEdge) -> CGPath {
+    // Flattens the outline into short segments and curls each end over its corner.
+    private static func bend(_ path: CGPath, on bank: SnowBank, from start: CGFloat, to end: CGFloat,
+                             crown: (CGFloat) -> SnowBank.Crown?) -> CGPath {
         let bent = CGMutablePath()
-        var last = CGPoint.zero
+        let base = bank.edge.y
+        var last: CGPoint?
+        func add(_ x: CGFloat, _ depth: CGFloat) {
+            guard x >= start, x <= end else { return }
+            let crown = crown(x)
+            var rise = bank.rise(at: x, depth: depth, crown: crown)
+            if let crown { rise = max(rise, min(2, crown.drop / 2) - crown.drop) }
+            let point = CGPoint(x: x, y: base + rise)
+            if bent.isEmpty { bent.move(to: point) } else { bent.addLine(to: point) }
+        }
         path.flattened(threshold: 0.25).applyWithBlock { element in
             guard element.pointee.type == .moveToPoint || element.pointee.type == .addLineToPoint else { return }
             let next = element.pointee.points[0]
-            if element.pointee.type == .moveToPoint {
-                bent.move(to: CGPoint(x: next.x, y: next.y - edge.cornerDrop(at: next.x)))
-            } else {
-                let steps = max(1, Int(ceil(abs(next.x - last.x) / 2)))
+            if let last, next.x > last.x {
+                // Closer together near the ends, where the curve is steep.
+                let steps = max(1, Int(ceil((next.x - last.x) / (min(next.x - start, end - last.x) < 14 ? 0.25 : 2))))
                 for step in 1...steps {
                     let t = CGFloat(step) / CGFloat(steps)
-                    let x = last.x + (next.x - last.x) * t
-                    bent.addLine(to: CGPoint(x: x, y: last.y + (next.y - last.y) * t - edge.cornerDrop(at: x)))
+                    add(last.x + (next.x - last.x) * t, last.y + (next.y - last.y) * t - base)
                 }
+            } else {
+                add(next.x, next.y - base)
             }
             last = next
         }

@@ -47,7 +47,10 @@ struct SnowSimulationTests {
         banksRepaintOnlyWhenTheyLookDifferent()
         overflowSlidesOffTheBank()
         fullBanksKeepTheirMounds()
-        print("Passed 42 weather, snow, crafting, and decoration regression checks")
+        fullDockShedsOnlyWhenSwept()
+        fullBanksEndInARoundedLip()
+        snowHangsOverWindowsButNotTheDock()
+        print("Passed 45 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -736,7 +739,7 @@ struct SnowSimulationTests {
                 if let path = crumb.slide {
                     // Still touching the snow it came from.
                     let x = path.right ? ledge.maxX - path.inset : ledge.minX + path.inset
-                    let surface = CGPoint(x: x, y: ledge.y - ledge.cornerDrop(at: x) + snow.banks[0].depth(at: x))
+                    let surface = CGPoint(x: x, y: ledge.y + snow.banks[0].rise(at: x))
                     let gap = hypot(crumb.position.x - surface.x, crumb.position.y - surface.y)
                     // Skips the first moments, while the overfull bank itself drops to its limit.
                     precondition(path.inset < 27 && (frame < 30 || gap < crumb.radius + 1.5), "gap \(gap) radius \(crumb.radius) inset \(path.inset) frame \(frame)")
@@ -754,6 +757,70 @@ struct SnowSimulationTests {
             snow.sync(width: size.width, ground: false, ledges: [])
             snow.advance(dt: 1.0 / 60, size: size, count: 0, heavy: false, limits: .standard, wind: 0, pointer: nil)
             precondition(snow.clumps.allSatisfy { $0.slide == nil })
+        }
+    }
+
+    private static func fullDockShedsOnlyWhenSwept() {
+        var snow = SnowSimulation()
+        let size = CGSize(width: 600, height: 400)
+        let dock = DesktopEdge(minX: 100, maxX: 500, y: 74, id: -2, isDock: true, dockRadius: 28)
+        snow.sync(width: size.width, ground: false, ledges: [dock])
+        func step(_ pointer: CGPoint? = nil, wind: CGFloat = 0) {
+            snow.advance(dt: 1.0 / 60, size: size, count: 100, heavy: true, limits: .standard, wind: wind, pointer: pointer)
+            if pointer == nil { precondition(snow.clumps.isEmpty) }
+        }
+        for x in stride(from: 103.5, to: 500, by: 7) {
+            snow.deposit(from: CGPoint(x: x, y: 260), to: CGPoint(x: x, y: 73), mass: 120)
+        }
+        for frame in 0..<1800 { step(wind: frame < 900 ? 0 : 1) }
+        precondition(snow.banks[0].depths.max()! <= 12.001 && snow.banks[0].depth(at: 300) > 6)
+        for x in stride(from: 200.0, through: 400, by: 10) { step(CGPoint(x: x, y: 80)) }
+        precondition(!snow.clumps.isEmpty && snow.banks[0].depth(at: 300) < 3)
+    }
+
+    private static func fullBanksEndInARoundedLip() {
+        for dock in [false, true] {
+            var bank = SnowBank(edge: DesktopEdge(minX: 0, maxX: 700, y: 0, id: dock ? -2 : 4, isDock: dock, dockRadius: 28))
+            for _ in 0..<600 {
+                for x in stride(from: 3.5, to: 700, by: 7) { bank.deposit(8, at: x) }
+                _ = bank.settle(dt: 1.0 / 30, wind: 0, maximum: 20)
+                _ = bank.enforceLimit(20, wind: 0)
+            }
+            for right in [false, true] {
+                func rise(_ inset: CGFloat) -> CGFloat { bank.rise(at: right ? 700 - inset : inset) }
+                // Thick close to the end, then down in one curve that gets steeper all the way.
+                precondition(rise(12) > 8 && rise(24) > 10)
+                precondition(rise(12) - rise(6) < rise(6) - rise(1))
+                precondition(rise(1) < 0 && rise(1) > -bank.edge.radius * 0.5)
+            }
+        }
+        // Bare corners stay bare.
+        let bare = SnowBank(edge: DesktopEdge(minX: 0, maxX: 700, y: 0, id: 4))
+        precondition(bare.rise(at: 3) == -bare.edge.cornerDrop(at: 3))
+    }
+
+    private static func snowHangsOverWindowsButNotTheDock() {
+        func bank(_ id: Int, dock: Bool = false) -> SnowBank {
+            SnowBank(edge: DesktopEdge(minX: 0, maxX: 700, y: 0, id: id, isDock: dock, dockRadius: 28))
+        }
+        let window = bank(4)
+        for x in stride(from: 0, through: 700, by: 1) {
+            let x = CGFloat(x)
+            let full = window.overhang(at: x, depth: 20)
+            precondition(full > 1 && full <= SnowBank.overhangLimit)
+            precondition(window.overhang(at: x, depth: 2) < 1 && window.overhang(at: x, depth: 0) == 0)
+            precondition(bank(-2, dock: true).overhang(at: x, depth: 20) == 0 && bank(-1).overhang(at: x, depth: 20) == 0)
+        }
+        for dock in [false, true] {
+            var full = bank(dock ? -2 : 4, dock: dock)
+            for x in stride(from: 3.5, to: 700, by: 7) { full.deposit(140, at: x) }
+            let crown = full.crown(right: false, in: full.contour)!
+            for x in stride(from: crown.inset, through: 60, by: 0.5) {
+                let under = full.underside(at: x, inset: x - crown.inset, depth: 20, crown: crown)
+                // Clear of the Dock's face, and of a window's close button: 14 pt wide, 9 pt from both sides.
+                let button = abs(x - 16) < 7 ? 16 - sqrt(49 - (x - 16) * (x - 16)) : .infinity
+                precondition(dock ? under <= full.edge.cornerDrop(at: x) : under + 2 < button)
+            }
         }
     }
 

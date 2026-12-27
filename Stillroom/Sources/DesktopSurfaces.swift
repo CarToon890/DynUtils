@@ -9,6 +9,9 @@ struct DesktopEdge: Equatable, Codable {
 
     var dockRadius: CGFloat = 0
 
+    /// False for the floor and the Dock.
+    var isWindow: Bool { id >= 0 && !isDock }
+
     // macOS does not report a window's corner radius. These were measured on macOS 27, where the
     // corner is a continuous curve, flatter than a circle. Earlier releases use a small circle.
     static let cornerRadius: CGFloat = { if #available(macOS 26, *) { 24 } else { 10 } }()
@@ -26,6 +29,13 @@ struct DesktopEdge: Equatable, Codable {
         guard inset > 0 else { return 0 }
         let n = Self.cornerExponent
         return radius - pow(pow(radius, n) - pow(inset, n), 1 / n)
+    }
+
+    /// How far from the end the rounded corner has dropped by `drop`.
+    func cornerInset(atDrop drop: CGFloat) -> CGFloat {
+        let radius = radius, n = Self.cornerExponent
+        guard drop > 0, drop < radius else { return drop > 0 ? 0 : radius }
+        return radius - pow(pow(radius, n) - pow(radius - drop, n), 1 / n)
     }
 
     static func firstImpact(from origin: CGPoint, velocity: CGVector, before end: CGFloat,
