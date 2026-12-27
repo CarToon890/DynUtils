@@ -61,6 +61,7 @@ struct WeatherMaterials {
     private var previousPointer: CGPoint?
     private var time: CGFloat = 0
 
+    var isEmpty: Bool { falling.isEmpty && loose.isEmpty && splashes.isEmpty && !hasDeposits }
     var hasDeposits: Bool { !litter.isEmpty || !puddles.isEmpty }
 
     mutating func setSurfaces(_ edges: [DesktopEdge], width: CGFloat, covered: [Int: [ClosedRange<CGFloat>]]) {

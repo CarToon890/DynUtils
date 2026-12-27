@@ -44,7 +44,8 @@ struct SnowSimulationTests {
         screenSaverEndsOnlyAfterNewInput()
         interruptionKeepsCraftedBalls()
         snowReturnsAfterReopening()
-        print("Passed 39 weather, snow, crafting, and decoration regression checks")
+        banksRepaintOnlyWhenTheyLookDifferent()
+        print("Passed 40 weather, snow, crafting, and decoration regression checks")
     }
 
     private static func flakesLandOnTheRoundedCorner() {
@@ -699,6 +700,17 @@ struct SnowSimulationTests {
         preferences.batterySaver = true
         let saved = try! encoder.encode(preferences)
         precondition((try! decoder.decode(Preferences.self, from: saved)).batterySaver)
+    }
+
+    private static func banksRepaintOnlyWhenTheyLookDifferent() {
+        var bank = SnowBank(edge: DesktopEdge(minX: 0, maxX: 700, y: 0, id: 1))
+        let drawn = bank.contour
+        bank.deposit(0.7, at: 350)
+        precondition(!SnowBank.looksDifferent(bank.contour, from: drawn))
+        // Small amounts add up against what was drawn, so slow growth is never missed.
+        for _ in 0..<20 { bank.deposit(0.7, at: 350) }
+        precondition(SnowBank.looksDifferent(bank.contour, from: drawn))
+        precondition(SnowBank.looksDifferent([1, 1], from: [1]))
     }
 
     private static func snowReturnsAfterReopening() {
